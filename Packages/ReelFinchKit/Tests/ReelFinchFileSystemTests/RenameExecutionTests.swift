@@ -149,6 +149,67 @@ struct RenameExecutionTests {
         #expect(try fixture.contents("Foreign.mkv") == "foreign")
     }
 
+    @Test("An in-place companion cannot acquire a second owner after review",
+          arguments: ["Film (2020).mp4", "Film (2020).en.M4V"])
+    func competingVideoAfterReview(_ lateName: String) async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        try fixture.write("Old.mkv", contents: "original video")
+        try fixture.write("Old.en.srt", contents: "original subtitle")
+        let engine = RenameCoordinator(journalDirectory: fixture.journals)
+        let scan = try await engine.scan(root: fixture.root, request: ScanRequest(rootID: UUID()))
+        let video = try #require(scan.files.first { $0.kind == .video })
+        let plan = RenamePlanner.plan(rootID: scan.rootID, rootIdentity: scan.rootIdentity,
+            generation: scan.generation, files: scan.files,
+            selections: [video.id: .init(kind: .movie, title: "Film", year: 2020)], selectedIDs: [video.id])
+        try #require(plan.canApply && plan.changedEntries.count == 2)
+        try #require(try await engine.preflight(root: fixture.root, plan: plan).isEmpty)
+
+        try fixture.write(lateName, contents: "other video")
+        let issues = try await engine.preflight(root: fixture.root, plan: plan)
+        #expect(issues.map(\.code) == ["companionOwner"])
+        #expect(issues.first?.fileID == video.id)
+        let error = await #expect(throws: FileSystemError.self) {
+            try await engine.execute(root: fixture.root, plan: plan)
+        }
+        guard case let .blocked(blockers)? = error else {
+            Issue.record("Apply must fail at preflight before opening an operation journal.")
+            return
+        }
+        #expect(blockers.map(\.code) == ["companionOwner"])
+        #expect(try await engine.history().isEmpty)
+        #expect(try fixture.names() == [lateName, "Old.en.srt", "Old.mkv"])
+        #expect(try fixture.contents("Old.mkv") == "original video")
+        #expect(try fixture.contents("Old.en.srt") == "original subtitle")
+        #expect(try fixture.contents(lateName) == "other video")
+    }
+
+    @Test("A video-like directory owns no subtitles and Undo preserves recorded names")
+    func directoryAndHistoricalCompanions() async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        // A historical pair can have original spellings outside today's association rules.
+        try fixture.write("Old.mkv", contents: "original video")
+        try fixture.write("Captions.en.srt", contents: "original subtitle")
+        let engine = RenameCoordinator(journalDirectory: fixture.journals)
+        let plan = try await makePlan(engine: engine, fixture: fixture,
+            names: ["Old.mkv": "Film.mkv", "Captions.en.srt": "Film.en.srt"], groupID: UUID())
+        try fixture.write("Film.mp4/marker.txt", contents: "directory contents")
+        try #require(try await engine.preflight(root: fixture.root, plan: plan).isEmpty)
+        let report = try await engine.execute(root: fixture.root, plan: plan)
+        try #require(report.isComplete)
+        #expect(try fixture.contents("Film.mkv") == "original video")
+        #expect(try fixture.contents("Film.en.srt") == "original subtitle")
+
+        let undo = try await engine.undoPlan(root: fixture.root, operationID: report.operationID)
+        try #require(try await engine.preflight(root: fixture.root, plan: undo).isEmpty)
+        #expect(try await engine.execute(root: fixture.root, plan: undo).isComplete)
+        #expect(try fixture.names() == ["Captions.en.srt", "Film.mp4", "Old.mkv"])
+        #expect(try fixture.contents("Old.mkv") == "original video")
+        #expect(try fixture.contents("Captions.en.srt") == "original subtitle")
+        #expect(try fixture.contents("Film.mp4/marker.txt") == "directory contents")
+    }
+
     @Test("Duplicate destinations block the entire reviewed plan")
     func duplicateDestinationsBlock() async throws {
         let fixture = try FileSystemFixture()

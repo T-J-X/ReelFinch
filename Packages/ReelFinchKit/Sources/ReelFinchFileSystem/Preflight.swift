@@ -25,12 +25,30 @@ enum Preflight {
         let sources = Dictionary(grouping: changed) { parentKey($0.source) }.mapValues { entries in
             Set(entries.map { Data($0.source.leafName.utf8) })
         }
+        // Prepared Undo and recovery restore journaled identities and names, including
+        // historical layouts that predate the current companion association rules.
+        var companionParents: [String: RenameDestination] = [:]
+        if !allowStaging {
+            for entry in changed where entry.source.kind == .sidecar {
+                if let identity = entry.destinationParentIdentity {
+                    companionParents[directoryKey(identity)] = destinationDirectory(entry)
+                }
+            }
+        }
+        var companionOccupants: [DestinationOccupant] = []
         var destinations: Set<String> = []
         var parentLeaves: [String: [String: [String]]] = [:]
         func matchingLeaves(_ leaf: String, parentID: String, descriptor: Int32, caseSensitive: Bool) throws -> [String] {
             if parentLeaves[parentID] == nil {
-                parentLeaves[parentID] = Dictionary(grouping: try directoryLeaves(descriptor)) {
+                let listing = try directoryListing(descriptor)
+                parentLeaves[parentID] = Dictionary(grouping: listing.leaves) {
                     equivalentLeaf($0, caseSensitive: caseSensitive)
+                }
+                if let destination = companionParents[parentID] {
+                    for name in listing.leaves where SidecarAssociator.videoExtensions.contains((name as NSString).pathExtension.lowercased()) {
+                        companionOccupants.append(DestinationOccupant(destination: destination, leafName: name,
+                            isDirectory: listing.directories.contains(Data(name.utf8))))
+                    }
                 }
             }
             return parentLeaves[parentID]?[equivalentLeaf(leaf, caseSensitive: caseSensitive)] ?? []
@@ -93,6 +111,9 @@ enum Preflight {
             } catch {
                 issues.append(PlanIssue(code: "preflight", message: error.localizedDescription, fileID: source.id))
             }
+        }
+        if issues.isEmpty, !companionParents.isEmpty {
+            issues += RenamePlanner.liveCompanionIssues(for: plan, destinationOccupants: companionOccupants)
         }
         return issues
     }

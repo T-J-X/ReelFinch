@@ -276,9 +276,9 @@ public enum RenamePlanner {
             }
             destinationInventory[DestinationKey(parent: identity, leaf: occupant.leafName), default: []].append(occupant)
         }
-        let sourceLocations = Set(entries.map { ExactLocation(parent: $0.source.parentIdentity, leaf: $0.source.leafName) })
+        let sourceLocations = Self.sourceLocations(of: entries)
         issues += companionIssues(entries: entries, files: files, destinationOccupants: destinationOccupants,
-                                  sourceLocations: sourceLocations, parentKey: parentKey)
+                                  sourceLocations: sourceLocations) { parentKey($0) }
         for entry in entries {
             let key = DestinationKey(parent: parentKey(entry), leaf: entry.destinationLeaf)
             let occupied = occupants[key] ?? []
@@ -328,11 +328,26 @@ public enum RenamePlanner {
         case otherOrAmbiguous
     }
 
+    /// Recheck changed companions against a fresh inventory of each existing destination.
+    /// Missing directories have no live occupants. Planning checks their projected owners.
+    /// Sources leaving for those directories still vacate their exact original locations.
+    public static func liveCompanionIssues(for plan: RenamePlan, destinationOccupants: [DestinationOccupant]) -> [PlanIssue] {
+        companionIssues(entries: plan.entries, files: [], destinationOccupants: destinationOccupants,
+                        sourceLocations: sourceLocations(of: plan.entries)) { entry in
+            if entry.source.kind == .sidecar && entry.isUnchanged { return nil }
+            return entry.destinationParentIdentity.map { .existing(DirectoryKey($0)) }
+        }
+    }
+
+    private static func sourceLocations(of entries: [RenameEntry]) -> Set<ExactLocation> {
+        Set(entries.map { ExactLocation(parent: $0.source.parentIdentity, leaf: $0.source.leafName) })
+    }
+
     /// A free subtitle filename can still match two videos with different extensions.
     /// Remove outgoing sources before adding the reviewed destinations so swaps remain valid.
     private static func companionIssues(entries: [RenameEntry], files: [FileSnapshot],
                                         destinationOccupants: [DestinationOccupant], sourceLocations: Set<ExactLocation>,
-                                        parentKey: (RenameEntry) -> ParentKey) -> [PlanIssue] {
+                                        parentKey: (RenameEntry) -> ParentKey?) -> [PlanIssue] {
         let companions = entries.filter { $0.source.kind == .sidecar }
         guard !companions.isEmpty else { return [] }
         var owners: [VideoStem: VideoOwner] = [:]
@@ -340,7 +355,7 @@ public enum RenamePlanner {
             guard !sourceLocations.contains(ExactLocation(parent: video.parentIdentity, leaf: video.leafName)) else { continue }
             owners[VideoStem(parent: .existing(DirectoryKey(video.parentIdentity)), stem: video.basename)] = .otherOrAmbiguous
         }
-        for occupant in destinationOccupants {
+        for occupant in destinationOccupants where !occupant.isDirectory {
             let name = occupant.leafName as NSString
             guard let parent = occupant.destination.parentIdentity,
                   SidecarAssociator.videoExtensions.contains(name.pathExtension.lowercased()),
@@ -348,12 +363,13 @@ public enum RenamePlanner {
             owners[VideoStem(parent: .existing(DirectoryKey(parent)), stem: name.deletingPathExtension)] = .otherOrAmbiguous
         }
         for entry in entries where entry.source.kind == .video {
-            let key = VideoStem(parent: parentKey(entry), stem: (entry.destinationLeaf as NSString).deletingPathExtension)
+            guard let parent = parentKey(entry) else { continue }
+            let key = VideoStem(parent: parent, stem: (entry.destinationLeaf as NSString).deletingPathExtension)
             owners[key] = owners[key] == nil ? .included(entry.groupID) : .otherOrAmbiguous
         }
         var issues: [PlanIssue] = []
         for entry in companions {
-            let parent = parentKey(entry)
+            guard let parent = parentKey(entry) else { continue }
             let name = entry.destinationLeaf as NSString
             let candidates = SidecarAssociator.ownerCandidates(for: name.deletingPathExtension, isNFO: name.pathExtension.lowercased() == "nfo")
             let matches = candidates.compactMap { owners[VideoStem(parent: parent, stem: $0.0)] }
