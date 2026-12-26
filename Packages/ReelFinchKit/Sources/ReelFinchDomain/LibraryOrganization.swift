@@ -95,11 +95,18 @@ public enum LibraryOrganization {
             (selectedName.range(of: #"^.+ \([0-9]{4}\)(?: .+)?$"#, options: .regularExpression) != nil ||
              (parentCategory == .episode && (contents[initial] ?? []).contains { seasonNumber($0) != nil }))
         let isTVSeason = seasonNumber(selectedName) != nil && context.dropLast(2).last.flatMap(categoryKind) == .episode
+        let musicItem = parentCategory == .music || context.dropLast(2).last.flatMap(categoryKind) == .music
+        if musicItem && metadata.kind != .music {
+            throw OrganizationError("The selected artist or album is inside a music library. Choose a video library or shared root.")
+        }
         if (isTitleFolder && parentCategory != metadata.kind) || (isTVSeason && metadata.kind != .episode) {
             throw OrganizationError("The selected title belongs to a different media library. Choose the matching library or a shared root.")
         }
         if let suffix = try remainingHierarchy(hierarchy, metadata: metadata, title: title, context: context) {
             return try reuseExistingNames(from: initial, appending: suffix, metadata: metadata, hierarchy: hierarchy, contents: contents)
+        }
+        if musicItem {
+            throw OrganizationError("The selected music folder does not match this album artist and release. Choose the correct folder or the music library.")
         }
         if isTitleFolder || seasonNumber(selectedName) != nil {
             throw OrganizationError("The selected title or season folder does not match this file. Choose the matching folder or a shared library root.")
@@ -155,7 +162,7 @@ public enum LibraryOrganization {
             // Music/Artist still needs the self-titled album level. A matching album
             // name in Music/Other Artist/Artist cannot authorize a different artist.
             let albumLevel = context.dropLast(2).last.flatMap(categoryKind) == .music
-            if equivalent(last, hierarchy[0]) && !(isAlbum && albumLevel) { return [hierarchy[1]] }
+            if equivalent(last, hierarchy[0]) && !albumLevel { return [hierarchy[1]] }
             if isAlbum && context.count >= 2 {
                 throw OrganizationError("The selected album folder is under a different album artist. Choose the matching artist or music library root.")
             }

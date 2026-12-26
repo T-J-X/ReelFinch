@@ -78,7 +78,7 @@ final class LibraryModel {
     @ObservationIgnored private var started = false
     @ObservationIgnored private var fixtureRootID: UUID?
     @ObservationIgnored private var selectionLimitedToImport = false
-    @ObservationIgnored private var pendingImportedLeaves: Set<String> = []
+    @ObservationIgnored private var pendingImport: SelectedMediaFiles?
     @ObservationIgnored private var importPanel: NSOpenPanel?
     private var destinationConfiguration: DestinationConfiguration?
     @ObservationIgnored private var batchGeneration: UUID?
@@ -303,7 +303,7 @@ final class LibraryModel {
                 rootID = grant.id
                 // Restore access for browsing, never an earlier selected-file inclusion boundary.
                 selectionLimitedToImport = true
-                pendingImportedLeaves = []
+                pendingImport = nil
                 scan()
             }
         } catch { errorMessage = error.localizedDescription }
@@ -349,10 +349,10 @@ final class LibraryModel {
                 defer { lease.close() }
                 try Task.checkCancellation()
                 guard self.generation == requestGeneration else { return }
-                self.selectionLimitedToImport = imported.selectedLeaves != nil
-                self.pendingImportedLeaves = imported.selectedLeaves ?? []
+                self.selectionLimitedToImport = imported.selectedFiles != nil
+                self.pendingImport = imported.selectedFiles
                 try await self.performScan(root: lease.url, rootID: rootID, generation: self.generation,
-                                           selectedLeaves: imported.selectedLeaves, includeAll: imported.selectedLeaves == nil)
+                                           includeAll: imported.selectedFiles == nil)
                 return
             }
             let selected = await self.confirmImportFolder(imported)
@@ -360,12 +360,12 @@ final class LibraryModel {
             guard self.generation == requestGeneration else { return }
             guard let selected else { self.statusMessage = "Import cancelled. Existing files were not changed."; return }
             let selectedFolder = try await self.worker.run { try MediaImportValidator.validate([selected]).folderURL }
-            if imported.selectedLeaves != nil, selectedFolder != imported.folderURL {
+            if imported.selectedFiles != nil, selectedFolder != imported.folderURL {
                 throw AppModelError.message("Choose the containing folder of the imported media files to grant access.")
             }
             try Task.checkCancellation()
             guard self.generation == requestGeneration else { return }
-            try await self.loadFolder(selected, selectedLeaves: imported.selectedLeaves)
+            try await self.loadFolder(selected, selectedFiles: imported.selectedFiles)
         }
     }
 
@@ -374,7 +374,7 @@ final class LibraryModel {
         importPanel = panel
         defer { importPanel = nil }
         panel.directoryURL = imported.folderURL
-        panel.message = imported.selectedLeaves == nil
+        panel.message = imported.selectedFiles == nil
             ? "Confirm this folder to grant access. Scanning is local and read-only."
             : "Grant access to this containing folder. Only the imported media files and their associated sidecars will be included."
         // Finder can remain active after a drop; the user-initiated access panel must become key.
@@ -460,6 +460,7 @@ final class LibraryModel {
         guard !targets.isEmpty else { return }
         let updated = included ? includedIDs.union(targets) : includedIDs.subtracting(targets)
         guard updated != includedIDs else { return }
+        pendingImport?.setIncluded(included, for: files.filter { targets.contains($0.id) })
         includedIDs = updated
         invalidatePreview()
         rebuildRows()
@@ -634,10 +635,15 @@ final class LibraryModel {
                     overrides["part"] = previous.part.map(String.init) ?? ""
                 }
             }
+            // Filename hints and saved clears are meaningful only inside the same media kind.
+            let previousMovie = (row.metadata?.kind ?? row.parsed.kind) == .movie
+            let priorEdition = previousMovie ? (row.metadata == nil ? row.parsed.edition : row.metadata?.edition) : nil
+            let priorPart = previousMovie ? (row.metadata == nil ? row.parsed.part : row.metadata?.part) : nil
             self.metadata[rowID] = MetadataSelection(kind: resolved.kind, title: resolved.title, year: resolved.year,
                 season: resolved.season, episodes: resolved.episodes,
-                edition: resolved.edition ?? (row.metadata == nil ? row.parsed.edition : row.metadata?.edition),
-                part: resolved.part ?? (row.metadata == nil ? row.parsed.part : row.metadata?.part), language: resolved.language, order: resolved.order,
+                edition: resolved.kind == .movie ? resolved.edition ?? priorEdition : nil,
+                part: resolved.kind == .movie ? resolved.part ?? priorPart : nil,
+                language: resolved.language, order: resolved.order,
                 provenance: resolved.provenance, confirmed: true, overrides: overrides,
                 actualTitleLanguage: resolved.actualTitleLanguage, catalogURL: resolved.catalogURL, music: resolved.music,
                 anime: resolved.anime)
@@ -928,9 +934,7 @@ final class LibraryModel {
                 destinations[id] = target.destination
                 usedDirectories[target.id] = target
             }
-            let occupants = usedDirectories.values.flatMap { directory in
-                directory.occupantNames.map { DestinationOccupant(destination: directory.destination, leafName: $0) }
-            }
+            let occupants = usedDirectories.values.flatMap(\.occupants)
             return DestinationContext(destinations: destinations,
                 additionalRoots: [RenameRoot(id: resolved.rootID, identity: resolved.rootIdentity)], occupants: occupants,
                 plannedDirectories: resolved.plannedDirectories)
@@ -951,9 +955,7 @@ final class LibraryModel {
             destinations[file.id] = current.destination
             usedDirectories[current.id] = current
         }
-        let occupants = usedDirectories.values.flatMap { directory in
-            directory.occupantNames.map { DestinationOccupant(destination: directory.destination, leafName: $0) }
-        }
+        let occupants = usedDirectories.values.flatMap(\.occupants)
         return DestinationContext(destinations: destinations,
             additionalRoots: [RenameRoot(id: inventory.rootID, identity: inventory.rootIdentity)], occupants: occupants,
             plannedDirectories: [])
@@ -1007,12 +1009,26 @@ final class LibraryModel {
             self.statusMessage = Self.executionStatus(report)
             self.errorMessage = report.message
             await self.loadHistory()
-            self.rootID = plan.rootID
-            self.folderURL = root
             self.generation = UUID()
             self.cancellation = FileOperationCancellation()
             await self.refreshAfterExecution(report) {
-                try await self.performScan(root: root, rootID: plan.rootID, generation: self.generation)
+                // History can belong to a different source. Never transfer the
+                // active workspace's inclusions or destination to that grant.
+                if let activeID = self.rootID, activeID != plan.rootID {
+                    let active = try await self.access.acquire(activeID)
+                    defer { active.close() }
+                    self.folderURL = active.url
+                    try await self.performScan(root: active.url, rootID: activeID, generation: self.generation)
+                } else {
+                    if self.rootID == nil {
+                        self.selectionLimitedToImport = true
+                        self.pendingImport = nil
+                        self.destinationConfiguration = nil
+                    }
+                    self.rootID = plan.rootID
+                    self.folderURL = root
+                    try await self.performScan(root: root, rootID: plan.rootID, generation: self.generation)
+                }
             }
         }
     }
@@ -1107,24 +1123,25 @@ final class LibraryModel {
         runWork { try await self.loadFolder(url) }
     }
 
-    private func loadFolder(_ url: URL, selectedLeaves: Set<String>? = nil) async throws {
+    private func loadFolder(_ url: URL, selectedFiles: SelectedMediaFiles? = nil) async throws {
         let grant = try await access.add(url)
         rootID = grant.id
         folderURL = url
         destinationConfiguration = nil
-        selectionLimitedToImport = selectedLeaves != nil
-        pendingImportedLeaves = selectedLeaves ?? []
+        selectionLimitedToImport = selectedFiles != nil
+        pendingImport = selectedFiles
         files = []; metadata = [:]; originalProviderMetadata = [:]; metadataRevisions = [:]
         includedIDs = []; candidates = [:]; candidateSearchErrors = [:]; selection = []; providerURLs = [:]; rowErrors = [:]
         let lease = try await access.acquire(grant.id)
         defer { lease.close() }
-        try await performScan(root: lease.url, rootID: grant.id, generation: generation, selectedLeaves: selectedLeaves)
+        try await performScan(root: lease.url, rootID: grant.id, generation: generation)
     }
 
     private func performScan(root: URL, rootID: UUID, generation jobGeneration: UUID,
-                             selectedLeaves: Set<String>? = nil, includeAll: Bool = false) async throws {
+                             includeAll: Bool = false) async throws {
         scanComplete = false
-        if selectedLeaves != nil { includedIDs = [] }
+        let imported = pendingImport
+        if imported != nil { includedIDs = [] }
         let recursive = settings.includeSubfolders
         let scanID = UUID()
         activeScan = scanID
@@ -1133,7 +1150,6 @@ final class LibraryModel {
         let oldIncluded: Set<UUID> = includeAll ? [] : includedIDs
         let oldIDs: Set<UUID> = includeAll ? [] : Set(files.map(\.id))
         let includeNewFiles = !selectionLimitedToImport
-        let pendingLeaves = pendingImportedLeaves
         files = []
         includedIDs = oldIncluded
         let result = try await coordinator.scan(root: root, request: ScanRequest(rootID: rootID, recursive: recursive), cancellation: cancellation) { [weak self] progress in
@@ -1141,17 +1157,11 @@ final class LibraryModel {
                 guard let self, self.generation == jobGeneration, self.activeScan == scanID else { return }
                 let batch = progress.files.map { Self.preserveIdentity($0, previousIDs: previousIDs) }
                 self.files.append(contentsOf: batch)
-                if let selectedLeaves {
-                    self.includedIDs.formUnion(batch.filter { $0.kind != .sidecar && $0.parentComponents.isEmpty && selectedLeaves.contains($0.leafName) }.map(\.id))
-                } else {
-                    self.includedIDs.formUnion(batch.filter {
-                        $0.kind != .sidecar && ((includeNewFiles && !oldIDs.contains($0.id)) ||
-                            ($0.parentComponents.isEmpty && pendingLeaves.contains($0.leafName)))
-                    }.map(\.id))
+                if let imported {
+                    self.includedIDs.formUnion(imported.matchingIDs(in: batch, complete: false) ?? [])
+                } else if includeNewFiles {
+                    self.includedIDs.formUnion(batch.filter { $0.kind != .sidecar && !oldIDs.contains($0.id) }.map(\.id))
                 }
-                self.pendingImportedLeaves.subtract(batch.filter {
-                    $0.kind != .sidecar && $0.parentComponents.isEmpty
-                }.map(\.leafName))
                 self.statusMessage = "Scanning… \(self.files.count) supported files found"
                 self.rebuildRows()
             }
@@ -1164,33 +1174,29 @@ final class LibraryModel {
         rootIdentity = result.rootIdentity
         files = result.files.map { Self.preserveIdentity($0, previousIDs: previousIDs) }
         let currentIDs = Set(files.map(\.id))
-        pendingImportedLeaves = pendingLeaves.subtracting(files.filter {
-            $0.kind != .sidecar && $0.parentComponents.isEmpty
-        }.map(\.leafName))
-        if let selectedLeaves {
-            includedIDs = Set(files.filter { $0.kind != .sidecar && $0.parentComponents.isEmpty && selectedLeaves.contains($0.leafName) }.map(\.id))
-            if result.isComplete, includedIDs.count != selectedLeaves.count {
+        selection.formIntersection(currentIDs)
+        if let imported {
+            // A cancelled scan can be retried with the original identities. A
+            // completed scan consumes the request, even when a file went missing.
+            if result.isComplete { pendingImport = nil }
+            guard let matches = imported.matchingIDs(in: files, complete: result.isComplete) else {
                 includedIDs = []
                 rebuildRows()
                 throw AppModelError.message("Some imported files changed or are unavailable. Import the files again before reviewing changes.")
             }
+            includedIDs = matches
         } else {
-            includedIDs = oldIncluded.intersection(currentIDs).union(files.filter {
-                $0.kind != .sidecar && ((includeNewFiles && !oldIDs.contains($0.id)) ||
-                    ($0.parentComponents.isEmpty && pendingLeaves.contains($0.leafName)))
-            }.map(\.id))
-        }
-        selection.formIntersection(currentIDs)
-        if result.isComplete, !pendingImportedLeaves.isEmpty {
-            rebuildRows()
-            throw AppModelError.message("Some imported files changed or are unavailable. Import the files again before reviewing changes.")
+            includedIDs = oldIncluded.intersection(currentIDs)
+            if includeNewFiles {
+                includedIDs.formUnion(files.filter { $0.kind != .sidecar && !oldIDs.contains($0.id) }.map(\.id))
+            }
         }
         scanComplete = result.isComplete
         scannedRecursively = recursive
         rowErrors = [:]
         rebuildRows()
         statusMessage = result.isComplete ? "\(files.count) supported files · \(result.skippedCount) skipped" : "Scan incomplete. \(files.count) files found; rescan before applying."
-        if selectionLimitedToImport, includedIDs.isEmpty, pendingLeaves.isEmpty {
+        if selectionLimitedToImport, includedIDs.isEmpty, pendingImport == nil {
             statusMessage += " · " + String(localized: "No files are included. Select files and choose Library → Include Selected Files to start a reviewed operation.")
         }
         if let reason = result.applyEligibility { statusMessage += " · Preview only: \(reason)" }

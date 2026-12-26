@@ -6,9 +6,9 @@ public enum FilenameParser {
         var stem = (leafName as NSString).deletingPathExtension
         let audioExtensions: Set<String> = ["mp3", "flac", "m4a", "aac", "alac", "aiff", "aif", "wav", "ogg", "opus"]
         if audioExtensions.contains((leafName as NSString).pathExtension.lowercased()) { return parseMusic(stem) }
-        if let motorsport = parseMotorsport(stem) { return motorsport }
         var warnings: [String] = []
         var season: Int?
+        var malformedEpisodeToken = false
         var episodes: [Int] = []
         var year: Int?
         var edition: String?
@@ -58,10 +58,16 @@ public enum FilenameParser {
                 }
             }
             let remainder = String(stem[range.upperBound...])
-            if remainder.range(of: #"^[-]([0-9]|[Ee][0-9])"#, options: .regularExpression) != nil {
+            if remainder.range(of: #"^-(?:[0-9]|[Ee](?:[0-9]|$|[ ._-]))"#, options: .regularExpression) != nil {
                 warnings.append("Unrecognized episode range; use explicit S01E02-E03 numbering.")
                 episodes = []
             }
+        } else if let match = firstMatch(#"(?i)(?<![A-Za-z0-9])S([0-9]+)E(?:[0-9]+|(?=$|[ ._-]))"#, in: stem),
+                  let range = Range(match.range, in: stem) {
+            titleEnd = min(titleEnd, range.lowerBound)
+            malformedEpisodeToken = true
+            if let number = integer(match, group: 1, in: stem), number <= 9999 { season = number }
+            warnings.append("Unrecognized episode numbering. Choose episode numbers manually.")
         } else if let match = firstMatch(#"(?i)(?<![A-Za-z0-9])([0-9]{1,2})x([0-9]{2,3})(?![A-Za-z0-9])"#, in: stem),
                   let range = Range(match.range, in: stem) {
             titleEnd = min(titleEnd, range.lowerBound)
@@ -77,6 +83,11 @@ public enum FilenameParser {
         if episodes.contains(0) {
             warnings.append("Episode zero requires a manual numbering decision. Season zero is supported for specials with positive episode numbers.")
             episodes = []
+        }
+
+        // Explicit TV numbering, even an invalid range, takes precedence over racing hints.
+        if season == nil, !malformedEpisodeToken, let motorsport = parseMotorsport(stem, edition: edition, warnings: warnings) {
+            return motorsport
         }
 
         if explicitEditions.isEmpty,
@@ -112,7 +123,7 @@ public enum FilenameParser {
         }
         let title = cleanTitle(String(stem[..<titleEnd]))
         if title.isEmpty { warnings.append("No title could be inferred from this filename.") }
-        let kind: MediaKind = season != nil ? .episode : (year != nil ? .movie : .unknown)
+        let kind: MediaKind = season != nil || malformedEpisodeToken ? .episode : (year != nil ? .movie : .unknown)
         if kind == .unknown {
             warnings.append("Media kind and metadata require review.")
             if stem.range(of: #"(?:^|[ ._-])[0-9]{2,4}(?:$|[ ._-])"#, options: .regularExpression) != nil {
@@ -123,15 +134,17 @@ public enum FilenameParser {
                                episodes: episodes, edition: edition, part: part, warnings: warnings)
     }
 
-    private static func parseMotorsport(_ stem: String) -> ParsedMediaName? {
-        var working = stem
-        if let bracketMatch = firstMatch(#"^\[[^\]]+\]\s*"#, in: working) {
-            working = String(working[Range(bracketMatch.range, in: working)!.upperBound...]).trimmingCharacters(in: .whitespaces)
+    private static func parseMotorsport(_ stem: String, edition: String?, warnings: [String]) -> ParsedMediaName? {
+        var working = stem.trimmingCharacters(in: .whitespaces)
+        if let bracketMatch = firstMatch(#"^\[[^\]]+\]\s*"#, in: working),
+           let range = Range(bracketMatch.range, in: working) {
+            working = String(working[range.upperBound...]).trimmingCharacters(in: .whitespaces)
         }
         let broadcasterPattern = #"(?i)^(?:Sky[ ._-]?(?:Sports[ ._-]?(?:F1[ ._-]?)?|F1[ ._-]?)|F1TV[ ._-]?|TNT[ ._-]?Sports[ ._-]?|Canal[ ._-]?\+?[ ._-]?|Viaplay[ ._-]?|BBC[ ._-]?|ESPN[ ._-]?)\s*"#
-        if let broadcasterMatch = firstMatch(broadcasterPattern, in: working) {
+        if let broadcasterMatch = firstMatch(broadcasterPattern, in: working),
+           let range = Range(broadcasterMatch.range, in: working) {
             let matchedStr = substring(broadcasterMatch, group: 0, in: working)
-            let remainder = String(working[Range(broadcasterMatch.range, in: working)!.upperBound...]).trimmingCharacters(in: .whitespaces)
+            let remainder = String(working[range.upperBound...]).trimmingCharacters(in: .whitespaces)
             if matchedStr.lowercased().contains("f1") && firstMatch(#"^(?:19|20)[0-9]{2}"#, in: remainder) != nil {
                 working = "Formula 1 " + remainder
             } else {
@@ -142,128 +155,91 @@ public enum FilenameParser {
         let seriesPattern = #"(?i)^(?<series>Formula[ ._-]?[1-3]|F[1-3]|Formula[ ._-]?E|FE|MotoGP|Moto[ ._-]?[23]|IndyCar|WEC|World[ ._-]?Endurance[ ._-]?Championship|NASCAR(?:[ ._-]?(?:Cup|Xfinity|Truck)(?:[ ._-]?Series)?)?|Supercars(?:[ ._-]?Championship)?|V8[ ._-]?Supercars|DTM)(?![A-Za-z0-9])"#
         guard let seriesMatch = firstMatch(seriesPattern, in: working) else { return nil }
         let seriesRaw = substring(seriesMatch, group: 1, in: working)
-        let seriesLower = seriesRaw.lowercased()
+        let seriesCode = seriesRaw.lowercased().filter { $0.isLetter || $0.isNumber }
         let seriesTitle: String
-        if seriesLower.hasPrefix("formula 1") || seriesLower.hasPrefix("formula.1") || seriesLower.hasPrefix("formula_1") || seriesLower == "f1" {
-            seriesTitle = "Formula 1"
-        } else if seriesLower.hasPrefix("formula 2") || seriesLower.hasPrefix("formula.2") || seriesLower.hasPrefix("formula_2") || seriesLower == "f2" {
-            seriesTitle = "Formula 2"
-        } else if seriesLower.hasPrefix("formula 3") || seriesLower.hasPrefix("formula.3") || seriesLower.hasPrefix("formula_3") || seriesLower == "f3" {
-            seriesTitle = "Formula 3"
-        } else if seriesLower.hasPrefix("formula e") || seriesLower.hasPrefix("formula.e") || seriesLower == "fe" {
-            seriesTitle = "Formula E"
-        } else if seriesLower.hasPrefix("motogp") {
-            seriesTitle = "MotoGP"
-        } else if seriesLower.hasPrefix("moto2") || seriesLower.hasPrefix("moto 2") {
-            seriesTitle = "Moto2"
-        } else if seriesLower.hasPrefix("moto3") || seriesLower.hasPrefix("moto 3") {
-            seriesTitle = "Moto3"
-        } else if seriesLower.hasPrefix("indycar") {
-            seriesTitle = "IndyCar"
-        } else if seriesLower.hasPrefix("wec") || seriesLower.contains("endurance") {
-            seriesTitle = "WEC"
-        } else if seriesLower.hasPrefix("nascar") {
-            seriesTitle = "NASCAR"
-        } else if seriesLower.contains("supercar") {
-            seriesTitle = "Supercars"
-        } else if seriesLower == "dtm" {
-            seriesTitle = "DTM"
-        } else {
-            seriesTitle = cleanTitle(seriesRaw)
+        switch seriesCode {
+        case "formula1", "f1": seriesTitle = "Formula 1"
+        case "formula2", "f2": seriesTitle = "Formula 2"
+        case "formula3", "f3": seriesTitle = "Formula 3"
+        case "formulae", "fe": seriesTitle = "Formula E"
+        case "motogp": seriesTitle = "MotoGP"
+        case "moto2": seriesTitle = "Moto2"
+        case "moto3": seriesTitle = "Moto3"
+        case "indycar": seriesTitle = "IndyCar"
+        case "wec", "worldendurancechampionship": seriesTitle = "WEC"
+        case "dtm": seriesTitle = "DTM"
+        case let code where code.hasPrefix("nascar"): seriesTitle = "NASCAR"
+        case let code where code.contains("supercars"): seriesTitle = "Supercars"
+        default: seriesTitle = cleanTitle(seriesRaw)
         }
 
-        guard let yearMatch = firstMatch(#"(?<![0-9])((?:19|20)[0-9]{2})(?![0-9])"#, in: working),
-              let year = integer(yearMatch, group: 1, in: working) else {
-            return nil
-        }
+        let yearPattern = #"(?i)(?<![A-Za-z0-9])((?:19|20)[0-9]{2})(?=x[0-9]{1,4}(?![A-Za-z0-9])|[^A-Za-z0-9]|$)"#
+        guard let yearMatch = firstMatch(yearPattern, in: working),
+              let year = integer(yearMatch, group: 1, in: working) else { return nil }
 
-        var round: Int?
-        if let episodeMatch = firstMatch(#"(?i)E([0-9]{1,4})(?![0-9])"#, in: working) {
-            round = integer(episodeMatch, group: 1, in: working)
-        } else if let roundMatch = firstMatch(#"(?i)(?:Round[ ._-]*|R|x)([0-9]{1,2})(?![0-9])"#, in: working) {
-            round = integer(roundMatch, group: 1, in: working)
+        // Only whole round tokens count. In particular, HDR10, Race02 and x264 are not rounds.
+        let roundPattern = #"(?i)(?<![A-Za-z0-9])(?:Round[ ._-]*|[RE]|(?:19|20)[0-9]{2}x)([0-9]{1,4})(?![A-Za-z0-9])"#
+        let rounds = allMatches(roundPattern, in: working)
+        let sessionPattern = #"(?i)(?<![A-Za-z0-9])(?:"# +
+            #"Ted'?s[ ._-]?(?:(?:Qualifying|Race)[ ._-]?)?Notebook|Chequered[ ._-]?Flag|(?:Pre|Post)[ ._-]?Race|"# +
+            #"Press[ ._-]?Conference|Paddock[ ._-]?Uncut|Weekend[ ._-]?Warm[ ._-]?Up|"# +
+            #"Sprint(?:[ ._-]?(?:Qualifying|Shootout|Race))?|SQ|(?:Free[ ._-]?)?Practice[ ._-]?[1-3]|FP[1-3]|"# +
+            #"Feature[ ._-]?Race|Qualifying|Quali|Q[1-3]|Warm[ ._-]?Up|(?:Main[ ._-]?)?Race)(?![A-Za-z0-9])"#
+        let sessions = allMatches(sessionPattern, in: working).map {
+            sessionLabel(substring($0, group: 0, in: working))
         }
+        let hasEvent = firstMatch(#"(?i)(?<![A-Za-z0-9])(?:Grand[ ._-]?Prix|GP|E[ ._-]?Prix)(?![A-Za-z0-9])"#, in: working) != nil
+        let hasRound = rounds.contains { !substring($0, group: 0, in: working).lowercased().hasPrefix("e") }
+        // A movie can have a racing series name and a release year, for example F1 (2025).
+        guard hasRound || hasEvent || !sessions.isEmpty else { return nil }
 
-        var sessionName: String?
-        if firstMatch(#"(?i)\b(Sprint[ ._-]?(?:Qualifying|Shootout)|SQ)\b"#, in: working) != nil {
-            sessionName = "Sprint Qualifying"
-        } else if firstMatch(#"(?i)\b(Sprint[ ._-]?Race|Sprint)\b"#, in: working) != nil {
-            sessionName = "Sprint"
-        } else if firstMatch(#"(?i)\b(Practice[ ._-]?1|FP1|Free[ ._-]?Practice[ ._-]?1)\b"#, in: working) != nil {
-            sessionName = "Free Practice 1"
-        } else if firstMatch(#"(?i)\b(Practice[ ._-]?2|FP2|Free[ ._-]?Practice[ ._-]?2)\b"#, in: working) != nil {
-            sessionName = "Free Practice 2"
-        } else if firstMatch(#"(?i)\b(Practice[ ._-]?3|FP3|Free[ ._-]?Practice[ ._-]?3)\b"#, in: working) != nil {
-            sessionName = "Free Practice 3"
-        } else if firstMatch(#"(?i)\b(Feature[ ._-]?Race)\b"#, in: working) != nil {
-            sessionName = "Feature Race"
-        } else if firstMatch(#"(?i)\b(Qualifying|Quali|Q[1-3])\b"#, in: working) != nil {
-            sessionName = "Qualifying"
-        } else if firstMatch(#"(?i)\b(Warm[ ._-]?up|Warmup)\b"#, in: working) != nil {
-            sessionName = "Warmup"
-        } else if firstMatch(#"(?i)\b(Main[ ._-]?Race|Race)\b"#, in: working) != nil {
-            sessionName = "Race"
-        }
-
-        if let extraMatch = firstMatch(#"(?i)\b(Ted'?s[ ._-]?(?:Notebook|Qualifying[ ._-]?Notebook|Race[ ._-]?Notebook)|Chequered[ ._-]?Flag|Pre[ ._-]?Race|Post[ ._-]?Race|Press[ ._-]?Conference|Paddock[ ._-]?Uncut|Weekend[ ._-]?Warm[ ._-]?Up)\b"#, in: working) {
-            let label = cleanTitle(substring(extraMatch, group: 1, in: working))
-            sessionName = sessionName != nil ? "\(sessionName!) - \(label)" : label
-        } else if sessionName == nil && firstMatch(#"(?i)\b(Grand[ ._-]?Prix|GP)\b"#, in: working) != nil {
-            sessionName = "Race"
+        var episodes: [Int] = []
+        if rounds.count == 1, let match = rounds.first, let round = integer(match, group: 1, in: working),
+           round > 0, let range = Range(match.range, in: working),
+           working[range.upperBound...].range(of: #"^-[0-9]"#, options: .regularExpression) == nil {
+            episodes = [round]
         }
 
         var cleaned = working
-        let stripPatterns = [
-            seriesPattern,
-            #"(?<![0-9])(?:19|20)[0-9]{2}(?![0-9])"#,
-            #"(?i)(?:Round[ ._-]*|R|x)[0-9]{1,2}(?![0-9])"#,
-            #"(?i)\b(Sprint[ ._-]?(?:Qualifying|Shootout)|SQ|Sprint[ ._-]?Race|Sprint|Practice[ ._-]?[1-3]|FP[1-3]|Free[ ._-]?Practice[ ._-]?[1-3]|Feature[ ._-]?Race|Qualifying|Quali|Q[1-3]|Warm[ ._-]?up|Warmup|Main[ ._-]?Race|Race)\b"#,
-            #"(?i)\b(Ted'?s[ ._-]?(?:Notebook|Qualifying[ ._-]?Notebook|Race[ ._-]?Notebook)|Chequered[ ._-]?Flag|Pre[ ._-]?Race|Post[ ._-]?Race|Press[ ._-]?Conference|Paddock[ ._-]?Uncut|Weekend[ ._-]?Warm[ ._-]?Up)\b"#,
-            #"(?i)\b(1080[pi]|720p|2160p|4k|HDTV|WEB[ ._-]?DL|WEBRip|BluRay|F1TV|SkyF1(?:HD)?|C4F1|x26[45]|h26[45]|HEVC|AAC[0-9.]*|DTS|SMCGILL(?:1969)?|VERUM|C4|MULTi|ENGLISH)\b"#
-        ]
-        for pattern in stripPatterns {
+        for pattern in [seriesPattern, roundPattern, yearPattern, sessionPattern,
+            #"(?i)(?<![A-Za-z0-9])(?:1080[pi]|720p|2160p|4k|HDTV|WEB[ ._-]?DL|WEBRip|BluRay|F1TV|SkyF1(?:HD)?|C4F1|x26[45]|h26[45]|HEVC|HDR10|AAC[0-9.]*|DTS|SMCGILL(?:1969)?|VERUM|C4|MULTi|ENGLISH)(?![A-Za-z0-9])"#] {
             cleaned = cleaned.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
         }
-        let gpCandidate = cleanTitle(cleaned)
-
-        var fullTitle = ""
-        if !gpCandidate.isEmpty {
-            let gpFormatted: String
-            let lower = gpCandidate.lowercased()
-            if lower.hasSuffix("gp") {
-                gpFormatted = gpCandidate.dropLast(2).trimmingCharacters(in: .whitespaces) + " Grand Prix"
-            } else if lower.contains("grand prix") || lower.contains("e-prix") || lower.contains("500") || lower.contains("24 hours") {
-                gpFormatted = gpCandidate
-            } else {
-                gpFormatted = gpCandidate + " Grand Prix"
-            }
-            fullTitle = cleanTitle(gpFormatted)
+        var event = cleanTitle(cleaned)
+        let lower = event.lowercased()
+        if lower == "gp" || lower.hasSuffix(" gp") {
+            event = cleanTitle(String(event.dropLast(2)) + "Grand Prix")
+        } else if !event.isEmpty, !hasEvent, ["Formula 1", "Formula 2", "Formula 3", "MotoGP", "Moto2", "Moto3"].contains(seriesTitle) {
+            event += " Grand Prix"
         }
-
-        if let sessionName {
-            if !fullTitle.isEmpty {
-                fullTitle += " - \(sessionName)"
-            } else {
-                fullTitle = sessionName
-            }
+        let label = ([event] + sessions).filter { !$0.isEmpty }.joined(separator: " - ")
+        var warnings = warnings
+        if let round = episodes.first {
+            warnings.append("The filename suggests season \(year), round \(round). Verify the episode mapping against the selected catalog.")
+        } else {
+            warnings.append("No single positive round number was identified. Confirm the episode numbering manually.")
         }
+        if sessions.count > 1 { warnings.append("Multiple session labels require a manual episode title.") }
 
-        let episodeNumber = round ?? 1
-        let editionLabel = fullTitle.isEmpty ? sessionName : fullTitle
-        let warnings = [
-            "Motorsport release identified. Season mapped to \(year), Round \(episodeNumber). Check chronological TVDB order for your media server."
-        ]
+        // Retain the legacy display label, but only one numbered session can suggest a title.
+        return ParsedMediaName(title: seriesTitle, year: year, kind: .episode, season: year,
+            episodes: episodes, edition: edition ?? (label.isEmpty ? nil : label), warnings: warnings,
+            episodeTitleHint: episodes.count == 1 && sessions.count == 1 ? label : nil)
+    }
 
-        return ParsedMediaName(
-            title: seriesTitle,
-            year: year,
-            kind: .episode,
-            season: year,
-            episodes: [episodeNumber],
-            edition: editionLabel,
-            part: nil,
-            warnings: warnings
-        )
+    private static func sessionLabel(_ token: String) -> String {
+        switch token.lowercased().filter({ $0.isLetter || $0.isNumber }) {
+        case "sprintqualifying", "sprintshootout", "sq": "Sprint Qualifying"
+        case "sprint", "sprintrace": "Sprint"
+        case "practice1", "freepractice1", "fp1": "Free Practice 1"
+        case "practice2", "freepractice2", "fp2": "Free Practice 2"
+        case "practice3", "freepractice3", "fp3": "Free Practice 3"
+        case "featurerace": "Feature Race"
+        case "qualifying", "quali", "q1", "q2", "q3": "Qualifying"
+        case "warmup": "Warmup"
+        case "mainrace", "race": "Race"
+        default: cleanTitle(token)
+        }
     }
 
     private static func parseMusic(_ stem: String) -> ParsedMediaName {

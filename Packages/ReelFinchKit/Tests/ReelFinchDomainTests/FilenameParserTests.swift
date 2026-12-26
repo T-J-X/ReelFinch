@@ -176,6 +176,90 @@ struct FilenameParserTests {
         #expect(parsed.edition == nil)
     }
 
+    @Test(arguments: ["F1 (2025).mkv", "F1.2025.1080p.HDR10.x264.mkv",
+                      "F1 (2025) {tmdb-2024} {edition-Round01 Race}.mkv"])
+    func `A racing prefix and year alone do not change a movie into an episode`(leaf: String) {
+        let parsed = FilenameParser.parse(leaf)
+        #expect(parsed.title == "F1")
+        #expect(parsed.kind == .movie)
+        #expect(parsed.year == 2025)
+        #expect(parsed.season == nil && parsed.episodes.isEmpty && parsed.episodeTitleHint == nil)
+        if leaf.contains("{edition-") { #expect(parsed.edition == "Round01 Race") }
+    }
+
+    @Test(arguments: ["{tvdb-2024}", "[tmdbid-2024]", "(imdb-tt2024)"])
+    func `A catalog annotation cannot provide the motorsport season`(label: String) {
+        let parsed = FilenameParser.parse("F1 \(label) Round01 Bahrain Race.mkv")
+        #expect(parsed.year == nil && parsed.season == nil && parsed.episodes.isEmpty)
+        #expect(parsed.episodeTitleHint == nil)
+        #expect(parsed.warnings.contains { $0.contains("has not been verified") })
+    }
+
+    @Test
+    func `A racing session retains real numbering and the warning for an unverified label`() {
+        let parsed = FilenameParser.parse("F1 {tvdb-2001} 2024.R04.Bahrain.Race {edition-S02E03}.mkv")
+        #expect(parsed.title == "Formula 1")
+        #expect(parsed.year == 2024 && parsed.season == 2024 && parsed.episodes == [4])
+        #expect(parsed.edition == "S02E03")
+        #expect(parsed.episodeTitleHint == "Bahrain Grand Prix - Race")
+        #expect(parsed.warnings.contains { $0.contains("has not been verified") })
+    }
+
+    @Test(arguments: [
+        ("S2024E05-E07", [5, 6, 7]), ("S2024E05E07", [5, 7]),
+        ("S2024E00", []), ("S2024E07-E05", []), ("S2024E05-07", []),
+        ("S2024E05-E07-E08", []), ("S2024E05-E", []), ("S2024E10000", []), ("S2024E", [])
+    ])
+    func `Explicit TV ranges outrank racing labels even when invalid`(token: String, numbers: [Int]) {
+        let parsed = FilenameParser.parse("Formula.1.1999.\(token).Round02.Race.mkv")
+        #expect(parsed.title == "Formula 1")
+        #expect(parsed.kind == .episode && parsed.year == 1999 && parsed.season == 2024)
+        #expect(parsed.episodes == numbers)
+        #expect(parsed.episodeTitleHint == nil)
+        if numbers.isEmpty { #expect(!parsed.warnings.isEmpty) }
+    }
+
+    @Test
+    func `An out-of-range explicit season cannot fall back to a racing round`() {
+        let parsed = FilenameParser.parse("F1.2024.S10000E01.Round03.Race.mkv")
+        #expect(parsed.kind == .episode && parsed.year == 2024)
+        #expect(parsed.season == nil && parsed.episodes.isEmpty)
+        #expect(parsed.episodeTitleHint == nil && !parsed.warnings.isEmpty)
+    }
+
+    @Test(arguments: ["Round00", "R01.R02", "R05-06", "HDR10", "x264", "Race02"])
+    func `Zero conflicting and incidental numbers cannot supply a round`(token: String) {
+        let parsed = FilenameParser.parse("F1.2024.\(token).Bahrain.Qualifying.mkv")
+        #expect(parsed.kind == .episode && parsed.season == 2024)
+        #expect(parsed.episodes.isEmpty)
+        #expect(parsed.episodeTitleHint == nil)
+        #expect(parsed.warnings.contains { $0.contains("round number") })
+    }
+
+    @Test(arguments: ["GP", "Grand.Prix"])
+    func `An event name does not imply a race session`(event: String) {
+        let parsed = FilenameParser.parse("F1.2024.Round03.Bahrain.\(event).mkv")
+        #expect(parsed.episodes == [3])
+        #expect(parsed.edition == "Bahrain Grand Prix")
+        #expect(parsed.episodeTitleHint == nil)
+    }
+
+    @Test(arguments: ["NASCAR", "DTM", "WEC", "IndyCar", "Supercars", "Formula.E"])
+    func `Other racing series retain event names without invented Grand Prix labels`(series: String) {
+        let parsed = FilenameParser.parse("\(series).2024.Round02.Harbor.Run.Race.mkv")
+        #expect(parsed.episodes == [2])
+        #expect(parsed.episodeTitleHint == "Harbor Run - Race")
+        #expect(parsed.edition == parsed.episodeTitleHint)
+    }
+
+    @Test
+    func `Only one distinct session suggests an episode title`() {
+        let double = FilenameParser.parse("F1.2024.Round01.Bahrain.Qualifying.Race.mkv")
+        #expect(double.episodes == [1] && double.episodeTitleHint == nil)
+        let single = FilenameParser.parse("F1.2024.Round01.Bahrain.Post.Race.mkv")
+        #expect(single.episodeTitleHint == "Bahrain Grand Prix - Post Race")
+    }
+
     @Test
     func `Motorsport scene filenames parse into year seasons and session editions`() {
         let fp1 = FilenameParser.parse("F1.2024.Round01.Bahrain.Practice.1.1080p.SkyF1.mkv")
@@ -185,6 +269,7 @@ struct FilenameParserTests {
         #expect(fp1.season == 2024)
         #expect(fp1.episodes == [1])
         #expect(fp1.edition == "Bahrain Grand Prix - Free Practice 1")
+        #expect(fp1.episodeTitleHint == fp1.edition)
 
         let sprint = FilenameParser.parse("Formula.1.2024.R05.Chinese.Grand.Prix.Sprint.1080p.mkv")
         #expect(sprint.title == "Formula 1")
@@ -263,12 +348,19 @@ struct FilenameParserTests {
         #expect(wec.episodes == [4])
         #expect(wec.edition == "24 Hours of Le Mans - Race")
 
-        let nascar = FilenameParser.parse("NASCAR.Cup.Series.2024.Daytona.500.Race.720p.mkv")
+        let nascar = FilenameParser.parse("NASCAR.Cup.Series.2024.Round01.Daytona.500.Race.720p.mkv")
         #expect(nascar.title == "NASCAR")
         #expect(nascar.year == 2024)
         #expect(nascar.season == 2024)
         #expect(nascar.episodes == [1])
         #expect(nascar.edition == "Daytona 500 - Race")
+        #expect(nascar.episodeTitleHint == "Daytona 500 - Race")
+
+        let unnumbered = FilenameParser.parse("NASCAR.Cup.Series.2024.Daytona.500.Race.720p.mkv")
+        #expect(unnumbered.title == "NASCAR" && unnumbered.year == 2024 && unnumbered.season == 2024)
+        #expect(unnumbered.episodes.isEmpty)
+        #expect(unnumbered.edition == "Daytona 500 - Race" && unnumbered.episodeTitleHint == nil)
+        #expect(unnumbered.warnings.contains { $0.contains("round number") })
 
         let teds = FilenameParser.parse("Formula.1.2024.Round01.Bahrain.Grand.Prix.Ted's.Notebook.1080p.mkv")
         #expect(teds.title == "Formula 1")

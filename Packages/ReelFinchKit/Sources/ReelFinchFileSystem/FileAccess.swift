@@ -44,12 +44,19 @@ func leafStat(_ leaf: String, in parent: Int32) throws -> stat? {
 }
 
 func directoryLeaves(_ descriptor: Int32) throws -> [String] {
+    try directoryListing(descriptor).leaves
+}
+
+/// Preserve the exact bytes of known directory names. An unknown type is
+/// never evidence for dismissing a potential occupant.
+func directoryListing(_ descriptor: Int32) throws -> (leaves: [String], directories: Set<Data>) {
     let copy = dup(descriptor)
     guard copy >= 0 else { throw posixFailure("Cannot read directory") }
     guard let directory = fdopendir(copy) else { close(copy); throw posixFailure("Cannot enumerate directory") }
     defer { closedir(directory) }
     rewinddir(directory)
     var leaves: [String] = []
+    var directories: Set<Data> = []
     while true {
         errno = 0
         guard let entry = readdir(directory) else {
@@ -61,9 +68,11 @@ func directoryLeaves(_ descriptor: Int32) throws -> [String] {
         guard let leaf = String(bytes: bytes, encoding: .utf8), Array(leaf.utf8) == bytes else {
             throw FileSystemError.failure("A directory contains a filename that cannot be represented safely.")
         }
-        if leaf != "." && leaf != ".." { leaves.append(leaf) }
+        guard leaf != ".", leaf != ".." else { continue }
+        leaves.append(leaf)
+        if entry.pointee.d_type == UInt8(DT_DIR) { directories.insert(Data(bytes)) }
     }
-    return leaves.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+    return (leaves.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }, directories)
 }
 
 func descriptorLeaf(_ descriptor: Int32) throws -> String {

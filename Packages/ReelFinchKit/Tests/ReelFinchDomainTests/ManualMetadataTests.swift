@@ -17,13 +17,61 @@ struct ManualMetadataTests {
         #expect(selection.season == 0)
     }
 
-    @Test(arguments: ["1, 1", "1, two", "-1", "10000"])
+    @Test(arguments: ["1, 1", "1, two", "-1", "0", "10000"])
     func invalidEpisodeNumberingCannotConfirm(episodes: String) {
         var draft = ManualMetadataDraft(kind: .episode)
         draft.title = "Series"
         draft.season = "1"
         draft.episodes = episodes
         #expect(throws: ManualMetadataError.invalidEpisodeNumbers) { try resolve(draft) }
+    }
+
+    @Test
+    func `Four-digit seasons are supported through the documented upper bound`() throws {
+        var draft = ManualMetadataDraft(kind: .episode)
+        draft.title = "Series"
+        draft.season = "9999"
+        draft.episodes = "1"
+        #expect(try resolve(draft).season == 9999)
+        draft.season = "10000"
+        #expect(throws: ManualMetadataError.invalidSeason) { try resolve(draft) }
+        #expect(ManualMetadataError.invalidSeason.errorDescription?.contains("9999") == true)
+    }
+
+    @Test(arguments: ["Show.S01E02.Remastered.mkv", "Show.S01E01-E02.{edition-Extended}.mkv"])
+    func `Edition labels cannot fill individual episode titles`(leaf: String) throws {
+        let parsed = FilenameParser.parse(leaf)
+        #expect(parsed.edition != nil && parsed.episodeTitleHint == nil)
+        let draft = ManualMetadataDraft(parsed: parsed, selection: nil)
+        #expect(draft.episodeTitles.isEmpty && draft.edition.isEmpty)
+        let selection = try resolve(draft)
+        #expect(selection.episodes.map(\.number) == parsed.episodes)
+        #expect(selection.episodes.allSatisfy { $0.title == nil })
+    }
+
+    @Test
+    func `A numbered session title stays bound to its episode and never becomes a movie edition`() throws {
+        let parsed = FilenameParser.parse("F1.2024.Round03.Bahrain.Qualifying.mkv")
+        var draft = ManualMetadataDraft(parsed: parsed, selection: nil)
+        #expect(draft.episodeTitles == [3: "Bahrain Grand Prix - Qualifying"])
+        #expect(draft.edition.isEmpty)
+        draft.episodes = "4"
+        #expect(try resolve(draft).episodes.first?.title == nil)
+        draft.kind = .movie
+        let movie = try resolve(draft)
+        #expect(movie.edition == nil && movie.episodes.isEmpty)
+        #expect(ManualMetadataDraft(parsed: parsed, selection: movie).episodeTitles.isEmpty)
+    }
+
+    @Test
+    func `Reopening a deliberately cleared session title cannot reapply its filename hint`() throws {
+        let parsed = FilenameParser.parse("F1.2024.Round03.Bahrain.Qualifying.mkv")
+        var draft = ManualMetadataDraft(parsed: parsed, selection: nil)
+        draft.episodeTitles[3] = ""
+        let saved = try resolve(draft)
+        let reopened = ManualMetadataDraft(parsed: parsed, selection: saved)
+        #expect(reopened.episodeTitles[3] == "")
+        #expect(try resolve(reopened, previous: saved).episodes.first?.title == nil)
     }
 
     @Test

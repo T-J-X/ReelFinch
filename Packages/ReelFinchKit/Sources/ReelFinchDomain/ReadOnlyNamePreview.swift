@@ -44,10 +44,11 @@ public enum ReadOnlyNamePreview {
             let parsed = FilenameParser.parse(file.leafName)
             // This private rendering input never leaves this method. Actual selections remain
             // unchanged; the real review planner still requires explicit confirmation.
-            let episodeList = parsed.episodes.map { EpisodeMetadata(number: $0, title: parsed.edition) }
+            let titleHint = parsed.kind == .episode && parsed.episodes.count == 1 ? parsed.episodeTitleHint : nil
+            let episodeList = parsed.episodes.map { EpisodeMetadata(number: $0, title: titleHint) }
             renderSelections[file.id] = MetadataSelection(
                 kind: parsed.kind, title: parsed.title, year: parsed.year, season: parsed.season,
-                episodes: episodeList, edition: parsed.edition,
+                episodes: episodeList, edition: parsed.kind == .episode ? nil : parsed.edition,
                 part: parsed.part, confirmed: true, music: parsed.music)
             hintIDs.insert(file.id)
         }

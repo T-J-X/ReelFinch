@@ -42,12 +42,13 @@ public struct ManualMetadataDraft: Sendable, Equatable {
         year = (selection == nil ? parsed.year : selection?.year).map(String.init) ?? ""
         season = (selection == nil ? parsed.season : selection?.season).map(String.init) ?? ""
         episodes = (selection?.episodes.map(\.number) ?? parsed.episodes).map(String.init).joined(separator: ", ")
-        if let selectionEpisodes = selection?.episodes, !selectionEpisodes.isEmpty {
+        if let selectionEpisodes = selection?.episodes {
             for episode in selectionEpisodes { episodeTitles[episode.number] = episode.title ?? "" }
-        } else if let edition = parsed.edition, !edition.isEmpty {
-            for number in parsed.episodes { episodeTitles[number] = edition }
+        } else if parsed.kind == .episode, parsed.episodes.count == 1, let number = parsed.episodes.first,
+                  let hint = Self.optionalText(parsed.episodeTitleHint ?? "") {
+            episodeTitles[number] = hint
         }
-        edition = (selection == nil ? parsed.edition : selection?.edition) ?? ""
+        if kind == .movie { edition = (selection == nil ? parsed.edition : selection?.edition) ?? "" }
         part = (selection == nil ? parsed.part : selection?.part).map(String.init) ?? ""
         let music = selection == nil ? parsed.music : selection?.music
         artist = music?.artist ?? ""
@@ -155,7 +156,7 @@ public enum ManualMetadataError: Error, LocalizedError, Sendable, Equatable {
         case .missingTitle: "Enter a title."
         case .invalidYear: "Enter a year from 1 to 9999, or leave it unknown."
         case .missingSeason: "TV episodes need a season number. Use 0 for specials."
-        case .invalidSeason: "Enter a season number from 0 to 999."
+        case .invalidSeason: "Enter a season number from 0 to 9999. Use 0 for specials."
         case .missingEpisodeNumbers: "TV episodes need at least one episode number."
         case .invalidEpisodeNumbers: "Enter distinct episode numbers from 1 to 9999, separated by commas."
         case .invalidPart: "Enter a positive whole part number, or leave it empty."

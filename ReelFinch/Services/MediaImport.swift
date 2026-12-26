@@ -1,11 +1,12 @@
 import Darwin
 import Foundation
+import ReelFinchDomain
 import ReelFinchFileSystem
 
 struct MediaImportSelection: Sendable {
     let folderURL: URL
     /// Nil means an entire folder; file imports contain only explicitly selected primary leaves.
-    let selectedLeaves: Set<String>?
+    let selectedFiles: SelectedMediaFiles?
 }
 
 enum MediaImportValidator {
@@ -18,7 +19,7 @@ enum MediaImportValidator {
         defer { for url in scopes { url.stopAccessingSecurityScopedResource() } }
         let urls = Array(Set(input.map { canonicalSystemPath($0.standardizedFileURL) }))
         var directories: [URL] = []
-        var media: [URL] = []
+        var media: [(url: URL, identity: FileIdentity)] = []
         for url in urls {
             try validateAncestors(of: url)
             var info = stat()
@@ -26,7 +27,8 @@ enum MediaImportValidator {
             let type = info.st_mode & S_IFMT
             guard type != S_IFLNK else { throw AppModelError.message("Symbolic links cannot be imported. Choose the original folder or media files.") }
             guard info.st_flags & UInt32(SF_DATALESS) == 0 else { throw AppModelError.message("Download cloud files locally before importing them.") }
-            let properties = try url.resourceValues(forKeys: [.isPackageKey, .isAliasFileKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
+            let properties = try url.resourceValues(forKeys: [.isPackageKey, .isAliasFileKey, .isUbiquitousItemKey,
+                                                              .ubiquitousItemDownloadingStatusKey, .volumeUUIDStringKey])
             guard properties.isPackage != true, properties.isAliasFile != true else {
                 throw AppModelError.message("Packages and aliases cannot be imported. Choose an ordinary media folder or file.")
             }
@@ -39,15 +41,16 @@ enum MediaImportValidator {
                 guard supported.contains(url.pathExtension.lowercased()), !url.lastPathComponent.hasPrefix("."), info.st_nlink == 1 else {
                     throw AppModelError.message("Import supported audio or video files without hard links. Associated subtitles and sidecars are found automatically.")
                 }
-                media.append(url)
+                media.append((url, ScanRequest.importedIdentity(status: info, volumeUUID: properties.volumeUUIDString ?? "")))
             } else { throw AppModelError.message("Only regular media files or one ordinary folder can be imported.") }
         }
-        if directories.count == 1, media.isEmpty { return MediaImportSelection(folderURL: directories[0], selectedLeaves: nil) }
-        guard directories.isEmpty, let parent = media.first?.deletingLastPathComponent(),
-              media.allSatisfy({ $0.deletingLastPathComponent() == parent }) else {
+        if directories.count == 1, media.isEmpty { return MediaImportSelection(folderURL: directories[0], selectedFiles: nil) }
+        guard directories.isEmpty, let parent = media.first?.url.deletingLastPathComponent(),
+              media.allSatisfy({ $0.url.deletingLastPathComponent() == parent }),
+              let selectedFiles = SelectedMediaFiles(media.map { (leaf: $0.url.lastPathComponent, identity: $0.identity) }) else {
             throw AppModelError.message("Import one folder at a time, or select media files that share the same containing folder.")
         }
-        return MediaImportSelection(folderURL: parent, selectedLeaves: Set(media.map(\.lastPathComponent)))
+        return MediaImportSelection(folderURL: parent, selectedFiles: selectedFiles)
     }
 
     private static func validateAncestors(of url: URL) throws {

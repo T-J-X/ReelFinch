@@ -3,6 +3,13 @@ import Darwin
 import CryptoKit
 import ReelFinchDomain
 
+public extension ScanRequest {
+    /// Use the scanner's identity format for a file chosen before its folder is granted.
+    static func importedIdentity(status: stat, volumeUUID: String) -> FileIdentity {
+        objectIdentity(status, volume: volumeUUID)
+    }
+}
+
 enum Scanner {
     static func scan(root: URL, request: ScanRequest, cancellation: FileOperationCancellation,
                      progress: (@Sendable (ScanProgress) -> Void)?) throws -> ScanResult {

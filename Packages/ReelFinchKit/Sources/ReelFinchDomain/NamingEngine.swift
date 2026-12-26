@@ -41,10 +41,10 @@ public enum NamingEngine {
                 throw NamingError(code: "animeMapping", message: "Map the MyAnimeList episode numbers to a reviewed season and episode range before creating filenames. The catalog's numbering is not aired order.")
             }
             guard let season = metadata.season, season >= 0, season <= 9999,
-                  !metadata.episodes.isEmpty, metadata.episodes.allSatisfy({ (0...9999).contains($0.number) }),
+                  !metadata.episodes.isEmpty, metadata.episodes.allSatisfy({ (1...9999).contains($0.number) }),
                   metadata.episodes.map(\.number) == metadata.episodes.map(\.number).sorted(),
                   Set(metadata.episodes.map(\.number)).count == metadata.episodes.count else {
-                throw NamingError(code: "episodes", message: "Supply a season and distinct ordered episode numbers.")
+                throw NamingError(code: "episodes", message: "Supply a season from 0 to 9999 and distinct, ascending episode numbers from 1 to 9999.")
             }
             if policy.preset == .plex || policy.preset == .jellyfin {
                 let numbers = metadata.episodes.map(\.number)
@@ -184,8 +184,11 @@ public enum NamingEngine {
             guard !metadata.episodes.isEmpty else { return try required(nil, field: "episode title") }
             return try metadata.episodes.map { try required($0.title, field: "every episode title") }.joined(separator: " + ")
         case "edition":
-            guard let edition = metadata.edition, !edition.trimmingCharacters(in: .whitespaces).isEmpty else { return "" }
+            guard let edition = metadata.edition, !edition.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "" }
             let cleaned = sanitize(edition, preset: policy.preset)
+            guard !cleaned.isEmpty else {
+                throw NamingError(code: "edition", message: "Supply a usable edition label or clear the edition before renaming.")
+            }
             if policy.preset == .plex {
                 guard cleaned.count <= 32, !cleaned.contains("{"), !cleaned.contains("}") else {
                     throw NamingError(code: "edition", message: "Plex edition labels must contain at most 32 characters and no braces.")

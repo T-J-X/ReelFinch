@@ -234,5 +234,30 @@ struct ReadOnlyNamePreviewTests {
         #expect(row.proposedName == "Formula 1 - S2024E01 - Bahrain Grand Prix - Free Practice 1.mkv")
         #expect(row.usesFilenameHints)
         #expect(row.issues.isEmpty)
+        #expect(!fixtures.plan(files: [file], selections: [:]).canApply)
+    }
+
+    @Test(arguments: ["Show.S01E02.Remastered.mkv", "Show.S01E02.{edition-Preview}.mkv",
+                      "F1.2024.Round02.Bahrain.GP.mkv"])
+    func `An edition or an event without a session cannot bypass a required episode title`(leaf: String) throws {
+        let file = fixtures.file(leaf)
+        let row = try #require(ReadOnlyNamePreview.make(files: [file], selections: [:],
+            selectedIDs: [file.id], policy: NamingPolicy()).first)
+        #expect(row.usesFilenameHints && row.proposedName == nil)
+        #expect(row.issues.contains { $0.contains("episode title") })
+        let numbersOnly = try #require(ReadOnlyNamePreview.make(files: [file], selections: [:],
+            selectedIDs: [file.id], policy: titleless).first)
+        #expect(numbersOnly.issues.isEmpty && numbersOnly.proposedName != nil)
+    }
+
+    @Test
+    func `Missing motorsport numbering blocks even a title-free preview while a movie remains a movie`() throws {
+        let race = fixtures.file("NASCAR.2024.Daytona.500.Race.mkv")
+        let movie = fixtures.file("F1 (2025).mkv", inode: 101)
+        let rows = ReadOnlyNamePreview.make(files: [movie, race], selections: [:],
+            selectedIDs: [movie.id, race.id], policy: titleless)
+        let unresolved = try #require(rows.first { $0.id == race.id })
+        #expect(unresolved.proposedName == nil && !unresolved.issues.isEmpty)
+        #expect(rows.first { $0.id == movie.id }?.proposedName == "F1 (2025).mkv")
     }
 }

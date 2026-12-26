@@ -99,7 +99,31 @@ struct NamingEngineTests {
         }
     }
 
-    @Test(arguments: [[2, 2], [3, 2], [-1]])
+    @Test(arguments: NamingPreset.allCases)
+    func `An edition erased by sanitization cannot emit an empty edition marker`(preset: NamingPreset) throws {
+        let file = fixtures.file("source.mkv")
+        let unusable = MetadataSelection(kind: .movie, title: "Film", year: 2020, edition: " ... ", part: 2)
+        let plan = fixtures.plan(files: [file], selections: [file.id: unusable], policy: preset.policy)
+        #expect(!plan.canApply && plan.entries.isEmpty)
+        #expect(plan.issues.map(\.code) == ["edition"])
+        let cleared = MetadataSelection(kind: .movie, title: "Film", year: 2020, edition: "  ")
+        #expect(try NamingEngine.destinationLeaf(for: file, metadata: cleared, policy: preset.policy) == "Film (2020).mkv")
+        let titleOnly = NamingPolicy(movieTemplate: .init(source: "{title}"), preset: preset)
+        #expect(try NamingEngine.destinationLeaf(for: file, metadata: unusable, policy: titleOnly) == "Film.mkv")
+    }
+
+    @Test(arguments: [0, 1, 2024])
+    func `Episode zero is invalid even for specials and title-free filenames`(season: Int) {
+        let metadata = MetadataSelection(kind: .episode, title: "Show", season: season,
+            episodes: [.init(number: 0, title: "Pilot")])
+        let file = fixtures.file("show.mkv")
+        let plan = fixtures.plan(files: [file], selections: [file.id: metadata],
+            policy: NamingPolicy(episodeTemplate: .episodeWithoutTitle))
+        #expect(!plan.canApply)
+        #expect(plan.issues.map(\.code) == ["episodes"])
+    }
+
+    @Test(arguments: [[2, 2], [3, 2], [-1], [0], [0, 1]])
     func `Invalid episode numbering blocks a plausible filename`(numbers: [Int]) {
         let metadata = MetadataSelection(kind: .episode, title: "Series", season: 1,
                                          episodes: numbers.map { .init(number: $0, title: "Episode") })

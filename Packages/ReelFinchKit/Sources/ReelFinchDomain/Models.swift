@@ -251,12 +251,14 @@ public struct ParsedMediaName: Sendable, Codable, Hashable {
     public let part: Int?
     public let warnings: [String]
     public let music: MusicMetadata?
+    /// An unverified title for one explicitly numbered motorsport session.
+    public let episodeTitleHint: String?
     public init(title: String, year: Int? = nil, kind: MediaKind = .unknown, season: Int? = nil,
                 episodes: [Int] = [], edition: String? = nil, part: Int? = nil, warnings: [String] = [],
-                music: MusicMetadata? = nil) {
+                music: MusicMetadata? = nil, episodeTitleHint: String? = nil) {
         self.title = title; self.year = year; self.kind = kind; self.season = season; self.episodes = episodes
         self.edition = edition; self.part = part; self.warnings = warnings
-        self.music = music
+        self.music = music; self.episodeTitleHint = episodeTitleHint
     }
 }
 
@@ -352,8 +354,10 @@ public struct PlannedDirectory: Sendable, Codable, Hashable, Identifiable {
 public struct DestinationOccupant: Sendable, Hashable {
     public let destination: RenameDestination
     public let leafName: String
-    public init(destination: RenameDestination, leafName: String) {
-        self.destination = destination; self.leafName = leafName
+    /// Known directories still occupy their filenames, even when they have a video extension.
+    public let isDirectory: Bool
+    public init(destination: RenameDestination, leafName: String, isDirectory: Bool = false) {
+        self.destination = destination; self.leafName = leafName; self.isDirectory = isDirectory
     }
 }
 

@@ -52,11 +52,20 @@ struct LibraryRow: Identifiable, Sendable {
     }
     var title: String { metadata?.title ?? parsed.title }
     var year: Int? { metadata == nil ? parsed.year : metadata?.year }
-    var edition: String { (metadata == nil ? parsed.edition : metadata?.edition) ?? "" }
-    var part: String { (metadata == nil ? parsed.part : metadata?.part).map(String.init) ?? "" }
+    var edition: String {
+        guard (metadata?.kind ?? parsed.kind) == .movie else { return "" }
+        return (metadata == nil ? parsed.edition : metadata?.edition) ?? ""
+    }
+    var part: String {
+        guard (metadata?.kind ?? parsed.kind) == .movie else { return "" }
+        return (metadata == nil ? parsed.part : metadata?.part).map(String.init) ?? ""
+    }
     var season: Int? { metadata == nil ? parsed.season : metadata?.season }
     var episodeNumbers: String { (metadata?.episodes.map(\.number) ?? parsed.episodes).map(String.init).joined(separator: ", ") }
-    var episodeTitle: String { metadata?.episodes.compactMap(\.title).joined(separator: " + ") ?? "" }
+    var episodeTitle: String {
+        guard let metadata else { return parsed.episodeTitleHint ?? "" }
+        return metadata.episodes.compactMap(\.title).joined(separator: " + ")
+    }
     var matchLabel: String { metadata?.provenance.displayName ?? "Not reviewed" }
     var provenanceLabel: String {
         guard let metadata else { return "Filename inference only" }

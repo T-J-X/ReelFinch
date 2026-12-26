@@ -45,6 +45,19 @@ public struct ScanResult: Sendable {
 public struct DestinationDirectory: Sendable, Identifiable {
     public let destination: RenameDestination
     public let occupantNames: [String]
+    private let directoryNames: Set<Data>
+
+    init(destination: RenameDestination, listing: (leaves: [String], directories: Set<Data>)) {
+        self.destination = destination
+        occupantNames = listing.leaves
+        directoryNames = listing.directories
+    }
+
+    public var occupants: [DestinationOccupant] {
+        occupantNames.map { DestinationOccupant(destination: destination, leafName: $0,
+                                                 isDirectory: directoryNames.contains(Data($0.utf8))) }
+    }
+
     public var id: String { destination.rootID.uuidString + "/" + destination.parentComponents.joined(separator: "/") }
 }
 

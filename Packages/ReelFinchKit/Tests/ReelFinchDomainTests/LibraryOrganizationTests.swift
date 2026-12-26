@@ -231,12 +231,23 @@ struct LibraryOrganizationTests {
         #expect(wrongAlbum.requestedPaths.isEmpty && !wrongAlbum.issues.isEmpty)
     }
 
-    @Test(arguments: [["Music", "Other Artist", "Record"], ["Music", "Artist", "Other Record"]])
+    @Test(arguments: [["Music", "Other Artist", "Record"], ["Music", "Artist", "Other Record"],
+                      ["Music", "Other Artist", "Other Record"], ["Music", "Other Artist", "Artist"],
+                      ["Music", "Other Artist"]])
     func `Choosing a different album or album artist cannot start another hierarchy`(context: [String]) {
         let metadata = MetadataSelection(kind: .music, title: "Track", music: .init(album: "Record", albumArtist: "Artist"))
         let result = organize(metadata, context: context)
         #expect(result.requestedPaths.isEmpty)
         #expect(result.issues.map(\.code) == ["libraryOrganization"])
+    }
+
+    @Test(arguments: [["Music", "Artist"], ["Music", "Artist", "Film (2020)"]])
+    func `A mixed batch cannot put movies or shows inside a music item`(context: [String]) {
+        for metadata in [MetadataSelection(kind: .movie, title: "Film", year: 2020), episodeMetadata()] {
+            let result = organize(metadata, context: context)
+            #expect(result.requestedPaths.isEmpty)
+            #expect(result.issues.map(\.code) == ["libraryOrganization"])
+        }
     }
 
     @Test(arguments: [false, true])

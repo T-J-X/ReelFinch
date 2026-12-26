@@ -15,11 +15,11 @@ enum DestinationDiscovery {
             throw FileSystemError.failure("Choose an available ordinary destination folder, outside packages and cloud placeholders.")
         }
         try access.verifyRoot()
-        let names = try directoryLeaves(access.descriptor.value)
+        let listing = try directoryListing(access.descriptor.value)
         var directories = [DestinationDirectory(
             destination: RenameDestination(rootID: rootID, parentComponents: [], parentIdentity: access.identity),
-            occupantNames: names)]
-        for name in names where validLeaf(name) && !name.hasPrefix(".") {
+            listing: listing)]
+        for name in listing.leaves where validLeaf(name) && !name.hasPrefix(".") {
             if cancellation.isCancelled { throw FileSystemError.cancelled }
             guard let information = try leafStat(name, in: access.descriptor.value),
                   information.st_mode & S_IFMT == S_IFDIR,
@@ -36,7 +36,7 @@ enum DestinationDiscovery {
             try access.verifyParent([name], expected: identity, descriptor: parent.value)
             directories.append(DestinationDirectory(
                 destination: RenameDestination(rootID: rootID, parentComponents: [name], parentIdentity: identity),
-                occupantNames: try directoryLeaves(parent.value)))
+                listing: try directoryListing(parent.value)))
         }
         if cancellation.isCancelled { throw FileSystemError.cancelled }
         try access.verifyRoot()
@@ -87,10 +87,10 @@ enum DestinationDiscovery {
                     planned[directory.id] = directory
                 }
                 directories.append(DestinationDirectory(destination: RenameDestination(rootID: rootID,
-                    parentComponents: components, parentIdentity: nil), occupantNames: []))
+                    parentComponents: components, parentIdentity: nil), listing: ([], [])))
             } else {
                 directories.append(DestinationDirectory(destination: RenameDestination(rootID: rootID,
-                    parentComponents: components, parentIdentity: identity), occupantNames: try directoryLeaves(parent.value)))
+                    parentComponents: components, parentIdentity: identity), listing: try directoryListing(parent.value)))
             }
         }
         try access.verifyRoot()
