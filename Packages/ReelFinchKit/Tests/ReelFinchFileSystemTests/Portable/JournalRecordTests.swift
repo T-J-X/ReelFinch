@@ -93,6 +93,52 @@ struct JournalRecordTests {
         #expect(throws: FileSystemError.self) { try fixture.decode([fixture.header(plan, schema: 1)]) }
     }
 
+    @Test(arguments: [1, 2, 3])
+    func onlyMatchingIntentsCanBeReportedAsOutcomes(schema: Int) throws {
+        let header = fixture.header(fixture.plan(legacy: schema == 1), schema: schema)
+        let observed = fixture.move(header, "outcome", 2, from: "A.mkv", to: "B.mkv")
+        #expect(throws: FileSystemError.self) { try fixture.decode([header, observed]) }
+        let intent = fixture.move(header, "intent", 2, from: "A.mkv", to: "B.mkv")
+        let wrongLeaf = fixture.move(header, "outcome", 3, from: "A.mkv", to: "b.mkv")
+        #expect(throws: FileSystemError.self) { try fixture.decode([header, intent, wrongLeaf]) }
+        var changed = fixture.completed(header)
+        changed[1].expected = fixture.identity(42, mtime: 9)
+        #expect(throws: FileSystemError.self) { try fixture.decode(changed) }
+        let resolved = try fixture.decode([header, intent, fixture.record(header, "resolved", 3, related: UUID())])
+        #expect(resolved.isResolved && !resolved.isComplete)
+        #expect(resolved.entryResults.first?.outcome == .recoveryRequired)
+    }
+
+    @Test
+    func exactRecordedAddressesMustAgreeEvenOnCaseInsensitiveVolumes() throws {
+        let destination = RenameDestination(rootID: fixture.rootID, parentComponents: ["Movies"], parentIdentity: fixture.identity(8))
+        let header = fixture.header(fixture.plan(directory: destination), schema: 2)
+        var frames = fixture.completed(header)
+        frames[4].toParent = sourceDirectory(header.plan!.entries[0].source)
+        #expect(throws: FileSystemError.self) { try fixture.decode(frames) }
+        let composed = fixture.move(header, "intent", 2, from: "A.mkv", to: "Café.mkv", parent: destination)
+        let decomposed = fixture.move(header, "outcome", 3, from: "A.mkv", to: "Cafe\u{301}.mkv", parent: destination)
+        #expect(throws: FileSystemError.self) { try fixture.decode([header, composed, decomposed]) }
+    }
+
+    @Test
+    func terminalAndUnknownRecordsCannotExtendTheReviewedOperation() throws {
+        let header = fixture.header(fixture.plan())
+        let records = fixture.completed(header)
+        let count = records.count + 1
+        #expect(throws: FileSystemError.self) { try fixture.decode([header, fixture.record(header, "futureMove", 2)]) }
+        var duplicate = fixture.record(header, "componentComplete", 2)
+        duplicate.plan = fixture.plan()
+        #expect(throws: FileSystemError.self) { try fixture.decode([header, duplicate]) }
+        let late = fixture.move(header, "intent", count, from: "B.mkv", to: "C.mkv")
+        #expect(throws: FileSystemError.self) { try fixture.decode(records + [late]) }
+        let marker = fixture.record(header, "resolved", count, related: UUID())
+        #expect(try fixture.decode(records + [marker]).isResolved)
+        #expect(throws: FileSystemError.self) {
+            try fixture.decode(records + [marker, fixture.record(header, "complete", count + 1)])
+        }
+    }
+
     @Test
     func folderCreationMustBeProvenBeforeRecordingAnyMediaStep() throws {
         let ancestor = RenameDestination(rootID: fixture.rootID, parentComponents: [], parentIdentity: fixture.root)

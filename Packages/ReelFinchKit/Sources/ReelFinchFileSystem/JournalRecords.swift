@@ -53,6 +53,32 @@ struct JournalContents: Sendable {
 }
 
 extension JournalRecord {
+    /// The writer flushes an intent immediately before the observed outcome.
+    /// A crash may leave an intent as the last record, followed later by a
+    /// recovery marker. A matching checksum alone does not prove this ordering.
+    fileprivate func follows(_ previous: JournalRecord?) -> Bool {
+        guard let previous else { return kind == "header" && plan != nil && rootIdentity != nil }
+        guard plan == nil, rootIdentity == nil, restorationOperationID == nil,
+              previous.kind != "resolved" else { return false }
+        if kind == "resolved" { return relatedOperationID != nil && relatedOperationID != operationID }
+        guard relatedOperationID == nil, previous.kind != "complete", previous.kind != "stopped" else { return false }
+        if previous.kind == "intent" {
+            guard kind == "outcome", entryID == previous.entryID, expected == previous.expected,
+                  let from, let to, let oldFrom = previous.from, let oldTo = previous.to,
+                  from.utf8.elementsEqual(oldFrom.utf8), to.utf8.elementsEqual(oldTo.utf8) else { return false }
+            guard schema >= 2 else { return true }
+            guard let fromParent, let toParent, let priorFrom = previous.fromParent,
+                  let priorTo = previous.toParent else { return false }
+            return sameRecordedDirectory(fromParent, priorFrom) && sameRecordedDirectory(toParent, priorTo)
+        }
+        switch kind {
+        case "intent", "directoryIntent", "directoryOutcome", "componentComplete", "complete", "stopped":
+            return true
+        default:
+            return false
+        }
+    }
+
     /// The legacy wire format is a big-endian length, a 32-byte checksum and sorted JSON.
     func encodedFrame() throws -> Data {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
@@ -104,7 +130,7 @@ extension JournalContents {
             catch { throw FileSystemError.corruptJournal("History record cannot be decoded; automatic recovery is blocked.") }
             guard (1...3).contains(record.schema), record.schema == (records.first?.schema ?? record.schema),
                   record.operationID == operationID, record.sequence == records.count + 1,
-                  (records.isEmpty ? record.kind == "header" && record.plan != nil && record.rootIdentity != nil : record.kind != "header") else {
+                  record.follows(records.last) else {
                 throw FileSystemError.corruptJournal("Unsupported or inconsistent history record; evidence has been retained.")
             }
             if record.schema == 1, record.fromParent != nil || record.toParent != nil ||
@@ -168,7 +194,7 @@ extension JournalContents {
             if record.kind == "complete", plannedDirectories.count != directoryIdentities.count {
                 throw FileSystemError.corruptJournal("History claims completion before its planned folders were verified.")
             }
-            if record.schema >= 2, record.kind == "intent" || record.kind == "outcome" {
+            if record.kind == "intent" || record.kind == "outcome" {
                 guard plannedDirectories.count == directoryIdentities.count else {
                     throw FileSystemError.corruptJournal("Media changes were recorded before all destination folders were verified.")
                 }
@@ -176,13 +202,17 @@ extension JournalContents {
                 guard let entryID = record.entryID, let entry = entriesByID[entryID],
                       let from = record.from, let to = record.to,
                       validLeaf(from, allowStaging: true), validLeaf(to, allowStaging: true),
-                      record.expected?.matchesObject(entry.source.identity, allowDeviceChange: true) == true,
-                      let fromParent = record.fromParent, let toParent = record.toParent,
-                      [fromParent, toParent].allSatisfy({ parent in
-                          sameRecordedDirectory(parent, sourceDirectory(entry.source)) ||
-                          sameRecordedDirectory(parent, resolvedJournalDestination(entry, directoryIdentities: directoryIdentities))
-                      }) else {
-                    throw FileSystemError.corruptJournal("A destination history step has incomplete or inconsistent locations.")
+                      record.expected?.matchesContent(entry.source.identity, allowDeviceChange: true) == true else {
+                    throw FileSystemError.corruptJournal("A history step has incomplete or inconsistent file evidence.")
+                }
+                if record.schema >= 2 {
+                    guard let fromParent = record.fromParent, let toParent = record.toParent,
+                          [fromParent, toParent].allSatisfy({ parent in
+                              sameRecordedDirectory(parent, sourceDirectory(entry.source)) ||
+                              sameRecordedDirectory(parent, resolvedJournalDestination(entry, directoryIdentities: directoryIdentities))
+                          }) else {
+                        throw FileSystemError.corruptJournal("A destination history step has incomplete or inconsistent locations.")
+                    }
                 }
             }
             records.append(record); offset = end
