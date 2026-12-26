@@ -27,6 +27,14 @@ enum Preflight {
         }
         var destinations: Set<String> = []
         var parentLeaves: [String: [String: [String]]] = [:]
+        func matchingLeaves(_ leaf: String, parentID: String, descriptor: Int32, caseSensitive: Bool) throws -> [String] {
+            if parentLeaves[parentID] == nil {
+                parentLeaves[parentID] = Dictionary(grouping: try directoryLeaves(descriptor)) {
+                    equivalentLeaf($0, caseSensitive: caseSensitive)
+                }
+            }
+            return parentLeaves[parentID]?[equivalentLeaf(leaf, caseSensitive: caseSensitive)] ?? []
+        }
         for entry in plan.entries {
             let source = entry.source
             do {
@@ -65,22 +73,20 @@ enum Preflight {
                     try NamingEngine.validateLeaf(entry.destinationLeaf, maximumNameBytes: maximum > 0 ? maximum : 255)
                 }
                 try verifySource(source, leaf: source.leafName, parent: sourceParent.value, access: sourceAccess)
+                let sourceNames = try matchingLeaves(source.leafName, parentID: parentKey(source),
+                    descriptor: sourceParent.value, caseSensitive: sourceAccess.caseSensitive)
+                guard sourceNames.contains(where: { $0.utf8.elementsEqual(source.leafName.utf8) }) else {
+                    throw FileSystemError.failure("A source filename changed spelling. Rescan before renaming.")
+                }
                 if entry.isUnchanged { continue }
                 let destinationKey = parentID + ":" + equivalentLeaf(entry.destinationLeaf, caseSensitive: destinationAccess.caseSensitive)
                 guard destinations.insert(destinationKey).inserted else {
                     throw FileSystemError.failure("More than one selected file has the same proposed destination.")
                 }
                 if !destinationExists { continue }
-                let leaves: [String: [String]]
-                if let cached = parentLeaves[parentID] { leaves = cached }
-                else {
-                    leaves = Dictionary(grouping: try directoryLeaves(destinationParent.value)) {
-                        equivalentLeaf($0, caseSensitive: destinationAccess.caseSensitive)
-                    }
-                    parentLeaves[parentID] = leaves
-                }
-                let equivalent = equivalentLeaf(entry.destinationLeaf, caseSensitive: destinationAccess.caseSensitive)
-                for leaf in leaves[equivalent] ?? [] {
+                let occupants = try matchingLeaves(entry.destinationLeaf, parentID: parentID,
+                    descriptor: destinationParent.value, caseSensitive: destinationAccess.caseSensitive)
+                for leaf in occupants {
                     let participating = sources[parentID]?.contains(Data(leaf.utf8)) ?? false
                     guard participating else { throw FileSystemError.failure("The destination is occupied by another directory entry.") }
                 }

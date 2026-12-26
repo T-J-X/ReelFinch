@@ -75,6 +75,14 @@ func descriptorLeaf(_ descriptor: Int32) throws -> String {
     return (path as NSString).lastPathComponent
 }
 
+/// A successful lookup on APFS can hide a case or Unicode spelling change.
+func verifySpelling(_ expected: String, descriptor: Int32) throws {
+    let actual = try descriptorLeaf(descriptor)
+    guard actual.utf8.elementsEqual(expected.utf8) else {
+        throw FileSystemError.failure("A file or folder name differs from its reviewed spelling. Check the current paths before continuing.")
+    }
+}
+
 final class RootAccess {
     let url: URL
     let descriptor: Descriptor
@@ -119,6 +127,7 @@ final class RootAccess {
             throw FileSystemError.failure("The selected folder moved or changed. Choose it again.")
         }
         try validateRootStructure(url, descriptor: current.value)
+        if eligibility == nil { try verifySpelling(url.lastPathComponent, descriptor: current.value) }
     }
 
     func parent(_ components: [String], expected: FileIdentity? = nil) throws -> Descriptor {
@@ -141,6 +150,7 @@ final class RootAccess {
             guard (try descriptorStat(result.value)).st_dev == dev_t(truncatingIfNeeded: identity.device) else {
                 throw FileSystemError.failure("A nested volume is outside the selected folder's rename scope.")
             }
+            if expected != nil, eligibility == nil { try verifySpelling(component, descriptor: result.value) }
         }
         if let expected, !expected.matchesObject(objectIdentity(try descriptorStat(result.value), volume: volume), allowDeviceChange: true) {
             throw FileSystemError.failure("A parent folder's identity changed. Rescan before renaming.")

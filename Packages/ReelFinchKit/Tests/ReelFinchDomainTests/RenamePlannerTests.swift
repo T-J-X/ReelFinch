@@ -29,12 +29,121 @@ struct RenamePlannerTests {
         #expect(orphaned.sidecars.isEmpty)
     }
 
+    @Test(arguments: ["SUB", "IDX"])
+    func `Either duplicate half makes the whole VobSub pair ambiguous`(extra: String) throws {
+        let video = fixtures.file("Film.mkv")
+        let sub = fixtures.file("Film.en.sub", kind: .sidecar, inode: 101)
+        let idx = fixtures.file("Film.en.idx", kind: .sidecar, inode: 102)
+        let duplicate = fixtures.file("Film.en.\(extra)", kind: .sidecar, inode: 103)
+        let subtitle = fixtures.file("Film.en.srt", kind: .sidecar, inode: 104)
+        let files = [video, sub, idx, duplicate, subtitle]
+        let group = try #require(SidecarAssociator.groups(in: files).first)
+        #expect(group.sidecars.map(\.fileID) == [subtitle.id])
+        let plan = fixtures.plan(files: files, selections: [video.id: .init(kind: .movie, title: "New", year: 2020)])
+        #expect(plan.canApply)
+        #expect(Set(plan.entries.map(\.id)) == [video.id, subtitle.id])
+    }
+
     @Test
     func `Competing encodes leave ambiguous sidecars unassigned`() {
         let first = fixtures.file("Film.mkv")
         let second = fixtures.file("Film.mp4", inode: 101)
         let sidecar = fixtures.file("Film.en.srt", kind: .sidecar, inode: 102)
         #expect(SidecarAssociator.groups(in: [first, second, sidecar]).allSatisfy { $0.sidecars.isEmpty })
+    }
+
+    @Test(arguments: ["Film", "Film.en"])
+    func `Projected owners include both exact and language suffix matches`(otherTitle: String) {
+        let first = fixtures.file("first.mkv")
+        let second = fixtures.file("second.mp4", inode: 101)
+        let subtitle = fixtures.file("first.en.srt", kind: .sidecar, inode: 102)
+        let files = [first, second, subtitle]
+        let selections = [first.id: MetadataSelection(kind: .movie, title: "Film"),
+                          second.id: MetadataSelection(kind: .movie, title: otherTitle)]
+        let policy = NamingPolicy(movieTemplate: .init(source: "{title}"))
+        let plan = fixtures.plan(files: files, selections: selections, policy: policy)
+        #expect(!plan.canApply)
+        #expect(plan.issues.map(\.code) == ["companionOwner"])
+        #expect(plan.issues.first?.fileID == first.id)
+        #expect(plan.entries.first { $0.id == subtitle.id }?.destinationLeaf == "Film.en.srt")
+        let preview = ReadOnlyNamePreview.make(files: files, selections: selections,
+            selectedIDs: [first.id, second.id], policy: policy)
+        #expect(preview.first { $0.id == subtitle.id }?.issues == plan.issues.map(\.message))
+    }
+
+    @Test(arguments: [true, false])
+    func `Only unselected videos in the projected parent compete for subtitles`(sameParent: Bool) {
+        let video = fixtures.file("old.mkv")
+        let subtitle = fixtures.file("old.en.srt", kind: .sidecar, inode: 101)
+        let sibling = fixtures.file("Film (2020).mp4", folder: sameParent ? [] : ["Other"], inode: 102)
+        let audio = fixtures.file("Film (2020).flac", kind: .audio, inode: 103)
+        let plan = fixtures.plan(files: [video, subtitle, sibling, audio],
+            selections: [video.id: .init(kind: .movie, title: "Film", year: 2020)], selectedIDs: [video.id])
+        #expect(plan.canApply == !sameParent)
+        #expect(plan.issues.contains { $0.code == "companionOwner" } == sameParent)
+    }
+
+    @Test(arguments: ["MP4", "m4v", "flac", "txt"])
+    func `Destination inventory considers only possible video owners`(ext: String) {
+        let video = fixtures.file("old.mkv")
+        let subtitle = fixtures.file("old.en.srt", kind: .sidecar, inode: 101)
+        let target = RenameDestination(rootID: fixtures.rootID, parentComponents: ["Movies"],
+            parentIdentity: fixtures.identity(inode: 30))
+        let plan = RenamePlanner.plan(rootID: fixtures.rootID, rootIdentity: video.parentIdentity,
+            generation: fixtures.generation, files: [video, subtitle],
+            selections: [video.id: .init(kind: .movie, title: "Film", year: 2020)], selectedIDs: [video.id],
+            destinations: [video.id: target],
+            destinationOccupants: [.init(destination: target, leafName: "Film (2020).\(ext)")])
+        let conflict = ext == "MP4" || ext == "m4v"
+        #expect(plan.canApply == !conflict)
+        #expect(plan.issues.contains { $0.code == "companionOwner" } == conflict)
+    }
+
+    @Test(arguments: [true, false])
+    func `Companions retain one owner across planned destination folders`(sameParent: Bool) {
+        let video = fixtures.file("first.mkv")
+        let subtitle = fixtures.file("first.srt", kind: .sidecar, inode: 101)
+        let other = fixtures.file("second.mp4", inode: 102)
+        let metadata = MetadataSelection(kind: .movie, title: "Film", year: 2020)
+        let first = RenameDestination(rootID: fixtures.rootID, parentComponents: ["One"], parentIdentity: nil)
+        let second = RenameDestination(rootID: fixtures.rootID, parentComponents: ["Two"], parentIdentity: nil)
+        let directories = (sameParent ? [first] : [first, second]).map {
+            PlannedDirectory(rootID: fixtures.rootID, components: $0.parentComponents,
+                             ancestorComponents: [], ancestorIdentity: video.parentIdentity)
+        }
+        let plan = RenamePlanner.plan(rootID: fixtures.rootID, rootIdentity: video.parentIdentity,
+            generation: fixtures.generation, files: [video, other, subtitle],
+            selections: [video.id: metadata, other.id: metadata], selectedIDs: [video.id, other.id],
+            destinations: [video.id: first, other.id: sameParent ? first : second], plannedDirectories: directories)
+        #expect(plan.canApply == !sameParent)
+        #expect(plan.issues.map(\.code) == (sameParent ? ["companionOwner"] : []))
+        #expect(plan.entries.first { $0.id == subtitle.id }?.destination == first)
+    }
+
+    @Test
+    func `Swapping video stems vacates old ownership before evaluating the new names`() {
+        let first = fixtures.file("First.mkv")
+        let second = fixtures.file("Second.mp4", inode: 101)
+        let subtitle = fixtures.file("First.en.srt", kind: .sidecar, inode: 102)
+        let parent = RenameDestination(rootID: fixtures.rootID, parentComponents: [], parentIdentity: first.parentIdentity)
+        let files = [first, second, subtitle]
+        let plan = RenamePlanner.plan(rootID: fixtures.rootID, rootIdentity: first.parentIdentity,
+            generation: fixtures.generation, files: files,
+            selections: [first.id: .init(kind: .movie, title: "Second"), second.id: .init(kind: .movie, title: "First")],
+            selectedIDs: [first.id, second.id], policy: NamingPolicy(movieTemplate: .init(source: "{title}")),
+            destinationOccupants: files.map { .init(destination: parent, leafName: $0.leafName) })
+        #expect(plan.canApply)
+        #expect(plan.entries.first { $0.id == subtitle.id }?.destinationLeaf == "Second.en.srt")
+    }
+
+    @Test(arguments: ["season", "TVShow"])
+    func `A reviewed file companion cannot become a generic library NFO`(title: String) {
+        let first = fixtures.file("first.mkv")
+        let nfo = fixtures.file("first.nfo", kind: .sidecar, inode: 101)
+        let plan = fixtures.plan(files: [first, nfo], selections: [first.id: .init(kind: .movie, title: title)],
+            policy: NamingPolicy(movieTemplate: .init(source: "{title}")))
+        #expect(!plan.canApply)
+        #expect(plan.issues.map(\.code) == ["companionOwner"])
     }
 
     @Test

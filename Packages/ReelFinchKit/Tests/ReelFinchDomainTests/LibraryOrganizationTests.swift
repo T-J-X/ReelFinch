@@ -48,6 +48,66 @@ struct LibraryOrganizationTests {
         #expect(!result.issues.isEmpty)
     }
 
+    @Test(arguments: [false, true])
+    func `A series or season grant never nests another media library for a mixed batch`(seasonRoot: Bool) {
+        let episode = fixtures.file("one.mkv")
+        let movie = fixtures.file("two.mkv", inode: 101)
+        let track = fixtures.file("three.flac", kind: .audio, inode: 102)
+        var context = ["Media", "TV Shows", "Example Series (2022)"]
+        if seasonRoot { context.append("Season 03") }
+        let result = LibraryOrganization.plan(files: [episode, movie, track], selections: [
+            episode.id: episodeMetadata(),
+            movie.id: .init(kind: .movie, title: "Example Series", year: 2022),
+            track.id: .init(kind: .music, title: "Track", music: .init(album: "Record", albumArtist: "Season 03"))
+        ], selectedIDs: [episode.id, movie.id, track.id], preset: .jellyfin, root: root,
+            rootPathComponents: context, directories: [directory([], names: [])])
+        #expect(result.requestedPaths == [episode.id: seasonRoot ? [] : ["Season 03"]])
+        #expect(Set(result.issues.compactMap(\.fileID)) == [movie.id, track.id])
+    }
+
+    @Test(arguments: [
+        ["TV Shows", "Another Series (2022)"],
+        ["TV Shows", "Another Series (2022) {tvdb-42}"],
+        ["Movies", "Example Series (2022)"]
+    ])
+    func `An incompatible title root cannot acquire a new TV hierarchy`(context: [String]) {
+        let result = organize(episodeMetadata(), context: context)
+        #expect(result.requestedPaths.isEmpty)
+        #expect(result.issues.map(\.code) == ["libraryOrganization"])
+    }
+
+    @Test
+    func `A title-only series with seasons is distinct from a custom shared root`() {
+        let inventory = [directory([], names: ["Season 3"])]
+        let other = organize(episodeMetadata(), context: ["TV", "Other Title"], directories: inventory)
+        #expect(other.requestedPaths.isEmpty)
+        #expect(!other.issues.isEmpty)
+        let same = organize(episodeMetadata(), context: ["TV", "Example Series"], directories: inventory)
+        #expect(same.requestedPaths.values.first == ["Season 3"])
+        let custom = organize(episodeMetadata(), context: ["Movies", "Personal Library"])
+        #expect(custom.issues.isEmpty)
+        #expect(custom.requestedPaths.values.first == ["TV Shows", "Example Series (2022)", "Season 03"])
+    }
+
+    @Test
+    func `Explicit custom category spelling survives similar names and incompatible categories are blocked`() {
+        let movie = fixtures.file("source.mkv")
+        let chosen = directory(["My Cinema"], names: ["FILM (2020)"], inode: 31)
+        let other = directory(["TV"], names: [], inode: 32)
+        let inventory = [directory([], names: ["My Cinema", "MY CINEMA", "TV"]), chosen, other]
+        func plan(_ route: RenameDestination) -> LibraryOrganizationPlan {
+            LibraryOrganization.plan(files: [movie], selections: [movie.id: .init(kind: .movie, title: "Film", year: 2020)],
+                selectedIDs: [movie.id], preset: .plex, root: root, rootPathComponents: ["Media"],
+                directories: inventory, categoryDirectories: [.movie: route])
+        }
+        let correct = plan(chosen.destination)
+        #expect(correct.issues.isEmpty)
+        #expect(correct.requestedPaths[movie.id] == ["My Cinema", "FILM (2020)"])
+        let wrong = plan(other.destination)
+        #expect(wrong.requestedPaths.isEmpty)
+        #expect(wrong.issues.map(\.fileID) == [movie.id])
+    }
+
     @Test
     func `Ambiguous category aliases require the explicit selected category`() {
         let file = fixtures.file("Film.mkv")
@@ -76,12 +136,41 @@ struct LibraryOrganizationTests {
         #expect(result.requestedPaths.values.first == ["TV Series", annotated, "Season 3"])
     }
 
-    @Test(arguments: ["Example Series (2022) {tvdb-99}", "Example Series (2022) [tmdbid-42]"])
+    @Test(arguments: ["Example Series (2022) {tvdb-99}", "Example Series (2022) [tmdbid-42]",
+                      "Example Series (2022) (TVDBID-99)", "Example Series (2022) (tmdb-42)",
+                      "Example Series (2022) (imdbid-tt42)"])
     func `A different provider identifier cannot silently authorize an existing show folder`(name: String) {
         let inventory = [directory([], names: ["Series"]), directory(["Series"], names: [name], inode: 30)]
         let result = organize(episodeMetadata(provider: .tvdb), context: ["Media"], directories: inventory)
         #expect(result.requestedPaths.isEmpty)
         #expect(!result.issues.isEmpty)
+        let selected = organize(episodeMetadata(provider: .tvdb), context: ["Media", name])
+        #expect(selected.requestedPaths.isEmpty)
+        #expect(!selected.issues.isEmpty)
+    }
+
+    @Test(arguments: ["(tvdb-42)", "(TVDBID-42)", "[tvdbid-42]", "{tvdb-42}"])
+    func `Catalog matching normalizes for comparison only and reuses exact folder spelling`(label: String) throws {
+        let annotated = "Cafe\u{301} (2022) \(label)"
+        let record = MetadataSelection(kind: .movie, title: "Café", year: 2022,
+            provenance: .catalog(identity: .init(provider: .tvdb, kind: .movie, recordID: "42"), retrievedAt: Date()))
+        let inventory = [directory([], names: ["Films"]), directory(["Films"], names: [annotated], inode: 30)]
+        let result = organize(record, directories: inventory)
+        let title = try #require(result.requestedPaths.values.first?.last)
+        #expect(result.issues.isEmpty)
+        #expect(title.utf8.elementsEqual(annotated.utf8))
+        let manual = organize(.init(kind: .movie, title: "Café", year: 2022), directories: inventory)
+        #expect(manual.requestedPaths.isEmpty)
+        #expect(!manual.issues.isEmpty)
+    }
+
+    @Test
+    func `A parenthesized catalog marker can identify the selected series above a season`() {
+        let context = ["TV", "Example Series (2022) (TVDBID-42)", "Season 03"]
+        let result = organize(episodeMetadata(provider: .tvdb), context: context)
+        #expect(result.issues.isEmpty)
+        #expect(result.requestedPaths.values.first == [])
+        #expect(organize(episodeMetadata(provider: .tmdb), context: context).requestedPaths.isEmpty)
     }
 
     @Test(arguments: [
@@ -121,6 +210,33 @@ struct LibraryOrganizationTests {
         let result = organize(metadata, context: context)
         #expect(result.issues.isEmpty)
         #expect(result.requestedPaths.values.first == (albumRoot ? [] : ["Album"]))
+    }
+
+    @Test(arguments: [false, true])
+    func `A self-titled release distinguishes the artist from its identically named album`(albumRoot: Bool) {
+        let metadata = MetadataSelection(kind: .music, title: "Track", music: .init(album: "Artist", albumArtist: "Artist"))
+        let context = albumRoot ? ["Music", "Artist", "ARTIST"] : ["Music", "Artist"]
+        let result = organize(metadata, context: context, directories: [directory([], names: ["ARTIST"])])
+        #expect(result.issues.isEmpty)
+        #expect(result.requestedPaths.values.first == (albumRoot ? [] : ["ARTIST"]))
+    }
+
+    @Test
+    func `A self-titled album still requires the correct artist and release`() {
+        let same = MetadataSelection(kind: .music, title: "Track", music: .init(album: "Artist", albumArtist: "Artist"))
+        let other = MetadataSelection(kind: .music, title: "Track", music: .init(album: "Other", albumArtist: "Artist"))
+        let wrongArtist = organize(same, context: ["Music", "Someone Else", "Artist"])
+        let wrongAlbum = organize(other, context: ["Music", "Artist", "Artist"])
+        #expect(wrongArtist.requestedPaths.isEmpty && !wrongArtist.issues.isEmpty)
+        #expect(wrongAlbum.requestedPaths.isEmpty && !wrongAlbum.issues.isEmpty)
+    }
+
+    @Test(arguments: [["Music", "Other Artist", "Record"], ["Music", "Artist", "Other Record"]])
+    func `Choosing a different album or album artist cannot start another hierarchy`(context: [String]) {
+        let metadata = MetadataSelection(kind: .music, title: "Track", music: .init(album: "Record", albumArtist: "Artist"))
+        let result = organize(metadata, context: context)
+        #expect(result.requestedPaths.isEmpty)
+        #expect(result.issues.map(\.code) == ["libraryOrganization"])
     }
 
     @Test(arguments: [false, true])

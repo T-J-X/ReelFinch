@@ -36,19 +36,31 @@ enum Executor {
                     guard entry.source.identity.matchesContent(objectIdentity(try descriptorStat(file.value), volume: sourceAccess.volume), allowDeviceChange: true) else {
                         throw FileSystemError.failure("A source changed while preparing its rename group.")
                     }
+                    try verifySpelling(entry.source.leafName, descriptor: file.value)
                     return HeldEntry(entry: entry, sourceParent: sourceParent, destinationParent: destinationParent, file: file,
                                      temporary: ".reelfinch-\(operationID.uuidString)-\(step + index).tmp")
                 }
-                for item in held {
+                // An occupant may have arrived while creating folders or processing an earlier group.
+                // Check every destination before hiding even the first source under a staging name.
+                // Preflight requires one volume and distinct inodes. Lookup still verifies the full identity.
+                let participants = Dictionary(uniqueKeysWithValues: held.map { ($0.entry.source.identity.inode, $0.entry.source) })
+                for item in held { try item.verifyDestination(participants: participants) }
+                for (index, item) in held.enumerated() {
                     touched.insert(item.entry.id)
                     step += 1
-                    try move(item: item, from: item.entry.source.leafName, fromParent: item.sourceParent,
-                             to: item.temporary, toParent: item.sourceParent, journal: journal, step: step, hooks: hooks)
+                    try move(item: item, from: item.entry.source.leafName, to: item.temporary,
+                             toParent: item.sourceParent, journal: journal, step: step, hooks: hooks) {
+                        if index == 0 {
+                            for member in held { try member.verifyDestination(participants: participants) }
+                        } else {
+                            try item.verifyDestination(participants: participants)
+                        }
+                    }
                 }
                 for item in held {
                     step += 1
-                    try move(item: item, from: item.temporary, fromParent: item.sourceParent,
-                             to: item.entry.destinationLeaf, toParent: item.destinationParent, journal: journal, step: step, hooks: hooks)
+                    try move(item: item, from: item.temporary, to: item.entry.destinationLeaf,
+                             toParent: item.destinationParent, journal: journal, step: step, hooks: hooks)
                     results[item.entry.id] = EntryResult(id: item.entry.id, outcome: .completed, message: nil)
                 }
                 try journal.append(kind: "componentComplete")
@@ -79,20 +91,19 @@ enum Executor {
                                lastDurableSequence: journal.sequence, isComplete: isComplete, message: failure)
     }
 
-    private static func move(item: HeldEntry, from: String, fromParent: HeldDirectory,
-                             to: String, toParent: HeldDirectory, journal: Journal, step: Int,
-                             hooks: FileSystemHooks?) throws {
-        try fromParent.verify()
-        try toParent.verify()
-        try verifySource(item.entry.source, leaf: from, parent: fromParent.descriptor.value,
-                         access: fromParent.access, parentComponents: fromParent.location.parentComponents)
-        guard item.entry.source.identity.matchesContent(objectIdentity(try descriptorStat(item.file.value), volume: fromParent.access.volume), allowDeviceChange: true) else {
-            throw FileSystemError.failure("The open source changed during the operation.")
-        }
+    private static func move(item: HeldEntry, from: String, to: String, toParent: HeldDirectory,
+                             journal: Journal, step: Int, hooks: FileSystemHooks?,
+                             beforeStaging: () throws -> Void = {}) throws {
+        let fromParent = item.sourceParent
+        try item.verifyBeforeMoving(from: from)
         try hooks?.onEvent("beforeIntent", step)
         try journal.append(kind: "intent", entry: item.entry, from: from, to: to,
                            fromParent: fromParent.location, toParent: toParent.location)
         try hooks?.onEvent("afterIntent", step)
+        // The durable intent can take time to flush. Recheck both reviewed parents and the
+        // named and open source afterwards. RENAME_EXCL and postchecks still cover later races.
+        try beforeStaging()
+        try item.verifyBeforeMoving(from: from)
         try hooks?.onEvent("beforeRename", step)
         guard renameatx_np(fromParent.descriptor.value, from, toParent.descriptor.value, to, UInt32(RENAME_EXCL)) == 0 else {
             throw posixFailure("Exclusive move stopped without replacing a destination")
@@ -105,9 +116,7 @@ enum Executor {
         }
         try fromParent.verify()
         try toParent.verify()
-        guard Array(try descriptorLeaf(item.file.value).utf8) == Array(to.utf8) else {
-            throw FileSystemError.failure("The final filename spelling could not be verified.")
-        }
+        try verifySpelling(to, descriptor: item.file.value)
         try synchronize(fromParent.descriptor.value, description: "source media directory", full: false)
         if directoryKey(fromParent.identity) != directoryKey(toParent.identity) {
             try synchronize(toParent.descriptor.value, description: "destination media directory", full: false)
@@ -142,4 +151,32 @@ private struct HeldEntry {
     let destinationParent: HeldDirectory
     let file: Descriptor
     let temporary: String
+
+    func verifyBeforeMoving(from leaf: String) throws {
+        try sourceParent.verify()
+        try destinationParent.verify()
+        try verifySource(entry.source, leaf: leaf, parent: sourceParent.descriptor.value, access: sourceParent.access)
+        try verifySpelling(leaf, descriptor: file.value)
+        let openIdentity = objectIdentity(try descriptorStat(file.value), volume: sourceParent.access.volume)
+        guard entry.source.identity.matchesContent(openIdentity, allowDeviceChange: true) else {
+            throw FileSystemError.failure("The open source changed during the operation.")
+        }
+    }
+
+    /// A swap or spelling-only change can occupy a target with a verified member of this group.
+    func verifyDestination(participants: [UInt64: FileSnapshot]) throws {
+        try destinationParent.verify()
+        guard let info = try leafStat(entry.destinationLeaf, in: destinationParent.descriptor.value) else { return }
+        let occupant = objectIdentity(info, volume: destinationParent.access.volume)
+        let caseSensitive = destinationParent.access.caseSensitive
+        guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+              info.st_flags & (UInt32(SF_DATALESS) | UInt32(UF_HIDDEN)) == 0,
+              let source = participants[occupant.inode],
+              source.identity.matchesContent(occupant, allowDeviceChange: true),
+              source.parentIdentity.matchesObject(destinationParent.identity, allowDeviceChange: true),
+              equivalentLeaf(source.leafName, caseSensitive: caseSensitive) ==
+                  equivalentLeaf(entry.destinationLeaf, caseSensitive: caseSensitive) else {
+            throw FileSystemError.failure("A destination became occupied. Check the group in History before continuing.")
+        }
+    }
 }

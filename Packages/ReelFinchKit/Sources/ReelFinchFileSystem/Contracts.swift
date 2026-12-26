@@ -17,7 +17,7 @@ public struct ScanRequest: Sendable {
     public init(rootID: UUID, recursive: Bool = true, extensions: Set<String> = Self.supportedExtensions) {
         self.rootID = rootID; self.recursive = recursive; self.extensions = extensions
     }
-    public static let videoExtensions: Set<String> = ["mkv", "mp4", "m4v", "mov", "avi", "webm", "mpg", "mpeg", "ts", "m2ts", "wmv"]
+    public static let videoExtensions = SidecarAssociator.videoExtensions
     /// Eligible audio filename extensions; scanning does not decode or modify embedded audio metadata.
     public static let audioExtensions: Set<String> = ["mp3", "flac", "m4a", "aac", "alac", "aiff", "aif", "wav", "ogg", "opus"]
     public static let sidecarExtensions: Set<String> = ["srt", "ass", "ssa", "vtt", "sub", "idx", "nfo"]

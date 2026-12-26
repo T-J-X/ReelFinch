@@ -2,6 +2,9 @@ import Foundation
 
 /// Conservative exact-stem association. Ambiguous owners and unpaired VobSub remain unattached.
 public enum SidecarAssociator {
+    /// Video extensions recognized by scanning and by name-only destination inventories.
+    public static let videoExtensions: Set<String> = ["mkv", "mp4", "m4v", "mov", "avi", "webm", "mpg", "mpeg", "ts", "m2ts", "wmv"]
+
     private struct ParentKey: Hashable {
         let rootID: UUID
         let volumeUUID: String
@@ -31,28 +34,35 @@ public enum SidecarAssociator {
         for sidecar in sidecars {
             let ext = sidecar.pathExtension.lowercased()
             guard ["srt", "ass", "ssa", "vtt", "sub", "idx", "nfo"].contains(ext) else { continue }
-            if ext == "nfo" && ["season", "tvshow"].contains(sidecar.basename.lowercased()) { continue }
             guard !sidecar.parentIdentity.volumeUUID.isEmpty else { continue }
-            let stem = sidecar.basename
-            let boundaries = [stem.endIndex] + stem.indices.filter { stem[$0] == "." }
             var owners: [(UUID, String)] = []
-            for boundary in boundaries {
-                let suffix = String(stem[boundary...])
-                guard validSuffix(suffix, isNFO: ext == "nfo") else { continue }
-                let key = StemKey(sidecar, stem: String(stem[..<boundary]))
+            for (stem, suffix) in ownerCandidates(for: sidecar.basename, isNFO: ext == "nfo") {
+                let key = StemKey(sidecar, stem: stem)
                 owners.append(contentsOf: (primaryIndex[key] ?? []).map { ($0.id, suffix) })
             }
             guard owners.count == 1, let owner = owners.first else { continue }
             if ext == "sub" || ext == "idx" {
-                let peerExtension = ext == "sub" ? "idx" : "sub"
-                let peers = (sidecarIndex[StemKey(sidecar)] ?? []).filter { $0.pathExtension.lowercased() == peerExtension }
-                guard peers.count == 1 else { continue }
+                let pair = (sidecarIndex[StemKey(sidecar)] ?? []).filter {
+                    ["sub", "idx"].contains($0.pathExtension.lowercased())
+                }
+                guard pair.count == 2, pair.contains(where: { $0.pathExtension.lowercased() != ext }) else { continue }
             }
             associations[owner.0, default: []].append(SidecarAssociation(fileID: sidecar.id, suffix: owner.1))
         }
         return videos.map { video in
             MediaGroup(id: video.id, primaryID: video.id,
                        sidecars: (associations[video.id] ?? []).sorted { $0.fileID.uuidString < $1.fileID.uuidString })
+        }
+    }
+
+    /// Use identical stem and suffix rules at import and at the proposed final location.
+    fileprivate static func ownerCandidates(for stem: String, isNFO: Bool) -> [(String, String)] {
+        if isNFO && ["season", "tvshow"].contains(stem.lowercased()) { return [] }
+        let boundaries = [stem.endIndex] + stem.indices.filter { stem[$0] == "." }
+        return boundaries.compactMap { boundary in
+            let suffix = String(stem[boundary...])
+            guard validSuffix(suffix, isNFO: isNFO) else { return nil }
+            return (String(stem[..<boundary]), suffix)
         }
     }
 
@@ -204,6 +214,14 @@ public enum RenamePlanner {
                 issues.append(PlanIssue(code: "hardLink", message: "Files with multiple hard links are excluded from renaming.", fileID: file.id))
             }
         }
+        var referencedDirectories: Set<PathKey> = []
+        for entry in entries {
+            guard let destination = entry.destination, destination.parentIdentity == nil else { continue }
+            for index in destination.parentComponents.indices {
+                referencedDirectories.insert(PathKey(rootID: destination.rootID,
+                    components: Array(destination.parentComponents[...index])))
+            }
+        }
         for directory in plannedDirectories {
             let key = PathKey(rootID: directory.rootID, components: directory.components)
             let validPath = validComponents(directory.components) && validComponents(directory.ancestorComponents) &&
@@ -222,11 +240,7 @@ public enum RenamePlanner {
                 issues.append(PlanIssue(code: "plannedDirectory", message: "A planned directory has invalid or duplicated path and ancestor evidence."))
                 continue
             }
-            let referenced = entries.contains { entry in
-                entry.destination?.parentIdentity == nil && entry.destination?.rootID == directory.rootID &&
-                entry.destinationParentComponents.starts(with: directory.components)
-            }
-            if !referenced {
+            if !referencedDirectories.contains(key) {
                 issues.append(PlanIssue(code: "unusedDirectory", message: "A planned directory does not belong to an included file destination."))
             }
             for length in (directory.ancestorComponents.count + 1)..<directory.components.count {
@@ -263,6 +277,8 @@ public enum RenamePlanner {
             destinationInventory[DestinationKey(parent: identity, leaf: occupant.leafName), default: []].append(occupant)
         }
         let sourceLocations = Set(entries.map { ExactLocation(parent: $0.source.parentIdentity, leaf: $0.source.leafName) })
+        issues += companionIssues(entries: entries, files: files, destinationOccupants: destinationOccupants,
+                                  sourceLocations: sourceLocations, parentKey: parentKey)
         for entry in entries {
             let key = DestinationKey(parent: parentKey(entry), leaf: entry.destinationLeaf)
             let occupied = occupants[key] ?? []
@@ -284,7 +300,7 @@ public enum RenamePlanner {
             if !(destinationInventory[key] ?? []).isEmpty || !(occupants[key] ?? []).isEmpty {
                 issues.append(PlanIssue(code: "directoryOccupied", message: "A file or directory already occupies a planned new folder name. Refresh the destination review."))
             }
-            for entry in entries where DestinationKey(parent: parentKey(entry), leaf: entry.destinationLeaf) == key {
+            for entry in duplicateDestinations[key] ?? [] {
                 issues.append(PlanIssue(code: "directoryFileCollision", message: "A proposed filename conflicts with a planned directory name.", fileID: entry.source.id))
             }
         }
@@ -295,6 +311,59 @@ public enum RenamePlanner {
         issues.sort { $0.id < $1.id }
         return RenamePlan(rootID: rootID, rootIdentity: rootIdentity, generation: generation, entries: entries,
                           issues: issues, policy: policy, additionalRoots: additionalRoots, plannedDirectories: plannedDirectories)
+    }
+
+    private struct VideoStem: Hashable {
+        let parent: ParentKey
+        let bytes: Data
+
+        init(parent: ParentKey, stem: String) {
+            self.parent = parent
+            bytes = Data(stem.utf8)
+        }
+    }
+
+    private enum VideoOwner: Equatable {
+        case included(UUID)
+        case otherOrAmbiguous
+    }
+
+    /// A free subtitle filename can still match two videos with different extensions.
+    /// Remove outgoing sources before adding the reviewed destinations so swaps remain valid.
+    private static func companionIssues(entries: [RenameEntry], files: [FileSnapshot],
+                                        destinationOccupants: [DestinationOccupant], sourceLocations: Set<ExactLocation>,
+                                        parentKey: (RenameEntry) -> ParentKey) -> [PlanIssue] {
+        let companions = entries.filter { $0.source.kind == .sidecar }
+        guard !companions.isEmpty else { return [] }
+        var owners: [VideoStem: VideoOwner] = [:]
+        for video in files where video.kind == .video {
+            guard !sourceLocations.contains(ExactLocation(parent: video.parentIdentity, leaf: video.leafName)) else { continue }
+            owners[VideoStem(parent: .existing(DirectoryKey(video.parentIdentity)), stem: video.basename)] = .otherOrAmbiguous
+        }
+        for occupant in destinationOccupants {
+            let name = occupant.leafName as NSString
+            guard let parent = occupant.destination.parentIdentity,
+                  SidecarAssociator.videoExtensions.contains(name.pathExtension.lowercased()),
+                  !sourceLocations.contains(ExactLocation(parent: parent, leaf: occupant.leafName)) else { continue }
+            owners[VideoStem(parent: .existing(DirectoryKey(parent)), stem: name.deletingPathExtension)] = .otherOrAmbiguous
+        }
+        for entry in entries where entry.source.kind == .video {
+            let key = VideoStem(parent: parentKey(entry), stem: (entry.destinationLeaf as NSString).deletingPathExtension)
+            owners[key] = owners[key] == nil ? .included(entry.groupID) : .otherOrAmbiguous
+        }
+        var issues: [PlanIssue] = []
+        for entry in companions {
+            let parent = parentKey(entry)
+            let name = entry.destinationLeaf as NSString
+            let candidates = SidecarAssociator.ownerCandidates(for: name.deletingPathExtension, isNFO: name.pathExtension.lowercased() == "nfo")
+            let matches = candidates.compactMap { owners[VideoStem(parent: parent, stem: $0.0)] }
+            if matches != [.included(entry.groupID)] {
+                issues.append(PlanIssue(code: "companionOwner", message:
+                    "The proposed companion \"\(entry.destinationLeaf)\" would no longer identify just this video. Choose distinct video names or destinations.",
+                    fileID: entry.groupID))
+            }
+        }
+        return issues
     }
 
     private static func validComponents(_ components: [String]) -> Bool {

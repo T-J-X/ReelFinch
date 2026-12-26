@@ -24,6 +24,11 @@ public enum LibraryOrganization {
                             categoryDirectories: [MediaKind: RenameDestination] = [:]) -> LibraryOrganizationPlan {
         var paths: [UUID: [String]] = [:]
         var issues: [PlanIssue] = []
+        var contents: [[String]: [String]] = [:]
+        for directory in directories where directory.destination.rootID == root.id {
+            let path = directory.destination.parentComponents
+            if contents[path] == nil { contents[path] = directory.occupantNames }
+        }
         for file in files where file.kind != .sidecar && selectedIDs.contains(file.id) {
             do {
                 guard preset == .plex || preset == .jellyfin else {
@@ -36,8 +41,8 @@ public enum LibraryOrganization {
                     (file.kind == .video && [.movie, .episode].contains(metadata.kind)) else {
                     throw OrganizationError("The confirmed media kind does not match this file.")
                 }
-                paths[file.id] = try requestedPath(metadata: metadata, preset: preset, root: root,
-                    rootPathComponents: rootPathComponents, directories: directories,
+                paths[file.id] = try requestedPath(metadata: metadata, root: root,
+                    rootPathComponents: rootPathComponents, contents: contents,
                     explicitCategory: categoryDirectories[metadata.kind])
             } catch let error as OrganizationError {
                 issues.append(PlanIssue(code: "libraryOrganization", message: error.message, fileID: file.id))
@@ -50,8 +55,8 @@ public enum LibraryOrganization {
 
     private struct OrganizationError: Error { let message: String; init(_ message: String) { self.message = message } }
 
-    private static func requestedPath(metadata: MetadataSelection, preset: NamingPreset, root: RenameRoot,
-                                       rootPathComponents: [String], directories: [LibraryDirectorySnapshot],
+    private static func requestedPath(metadata: MetadataSelection, root: RenameRoot,
+                                       rootPathComponents: [String], contents: [[String]: [String]],
                                        explicitCategory: RenameDestination?) throws -> [String] {
         let title = try component(metadata.title, field: metadata.kind == .episode ? "series title" : "title")
         let hierarchy: [String]
@@ -82,27 +87,36 @@ public enum LibraryOrganization {
         }
         let initial = explicitCategory?.parentComponents ?? []
         let context = rootPathComponents + initial
-        if let suffix = try remainingHierarchy(hierarchy, metadata: metadata, title: title, context: context) {
-            return try reuseExistingNames(initial + suffix, metadata: metadata, title: title, hierarchy: hierarchy,
-                                           root: root, directories: directories)
+        let parentCategory = context.dropLast().last.flatMap(categoryKind)
+        let selectedName = context.last ?? ""
+        // A custom folder beneath Movies or TV need not be a title. Require title/year
+        // or existing season evidence before treating it as a specific video library item.
+        let isTitleFolder = (parentCategory == .movie || parentCategory == .episode) &&
+            (selectedName.range(of: #"^.+ \([0-9]{4}\)(?: .+)?$"#, options: .regularExpression) != nil ||
+             (parentCategory == .episode && (contents[initial] ?? []).contains { seasonNumber($0) != nil }))
+        let isTVSeason = seasonNumber(selectedName) != nil && context.dropLast(2).last.flatMap(categoryKind) == .episode
+        if (isTitleFolder && parentCategory != metadata.kind) || (isTVSeason && metadata.kind != .episode) {
+            throw OrganizationError("The selected title belongs to a different media library. Choose the matching library or a shared root.")
         }
-        let base: [String]
-        if let explicitCategory { base = explicitCategory.parentComponents }
-        else if let last = context.last, let kind = categoryKind(last) {
+        if let suffix = try remainingHierarchy(hierarchy, metadata: metadata, title: title, context: context) {
+            return try reuseExistingNames(from: initial, appending: suffix, metadata: metadata, hierarchy: hierarchy, contents: contents)
+        }
+        if isTitleFolder || seasonNumber(selectedName) != nil {
+            throw OrganizationError("The selected title or season folder does not match this file. Choose the matching folder or a shared library root.")
+        }
+        var requested = hierarchy
+        if let kind = categoryKind(selectedName) {
             guard kind == metadata.kind else {
                 throw OrganizationError("The selected destination is a different media library. Choose its parent or the correct library folder.")
             }
-            base = []
-        } else {
-            let rootDirectory = directories.first { $0.destination.rootID == root.id && $0.destination.parentComponents.isEmpty }
-            let matches = (rootDirectory?.occupantNames ?? []).filter { categoryKind($0) == metadata.kind }
+        } else if explicitCategory == nil {
+            let matches = (contents[[]] ?? []).filter { categoryKind($0) == metadata.kind }
             guard matches.count <= 1 else {
                 throw OrganizationError("Several existing category folders match this media type. Select the intended category explicitly.")
             }
-            base = [matches.first ?? categoryName(metadata.kind)]
+            requested.insert(matches.first ?? categoryName(metadata.kind), at: 0)
         }
-        return try reuseExistingNames(base + hierarchy, metadata: metadata, title: title, hierarchy: hierarchy,
-                                       root: root, directories: directories)
+        return try reuseExistingNames(from: initial, appending: requested, metadata: metadata, hierarchy: hierarchy, contents: contents)
     }
 
     private static func remainingHierarchy(_ hierarchy: [String], metadata: MetadataSelection, title: String,
@@ -110,7 +124,7 @@ public enum LibraryOrganization {
         guard let last = context.last else { return nil }
         if metadata.kind == .movie {
             if folderMatches(last, expected: hierarchy[0], metadata: metadata) { return [] }
-            if hasAnnotation(last, expected: hierarchy[0]) {
+            if annotation(last, expected: hierarchy[0]) != nil {
                 throw OrganizationError("The selected movie folder has a provider identifier that does not match the confirmed catalog identity.")
             }
             if hasOtherYear(last, title: title, year: metadata.year) {
@@ -125,32 +139,39 @@ public enum LibraryOrganization {
                 return []
             }
             if folderMatches(last, expected: hierarchy[0], metadata: metadata, allowTitleOnly: title) { return [hierarchy[1]] }
-            if hasAnnotation(last, expected: hierarchy[0]) {
+            if annotation(last, expected: hierarchy[0]) != nil {
                 throw OrganizationError("The selected series folder has a provider identifier that does not match the confirmed catalog identity.")
             }
             if hasOtherYear(last, title: title, year: metadata.year) {
                 throw OrganizationError("The selected series folder names a different premiere year. Choose the matching series or its library root.")
             }
         } else if metadata.kind == .music {
-            if equivalent(last, hierarchy[1]), context.count >= 2 {
-                guard equivalent(context[context.count - 2], hierarchy[0]) else {
-                    throw OrganizationError("The selected album folder is under a different album artist. Choose the matching artist or music library root.")
-                }
-                return []
+            let parentIsArtist = context.dropLast().last.map { equivalent($0, hierarchy[0]) } == true
+            let isAlbum = equivalent(last, hierarchy[1])
+            if isAlbum && parentIsArtist { return [] }
+            if parentIsArtist {
+                throw OrganizationError("The selected album folder does not match this release. Choose the matching album or artist folder.")
             }
-            if equivalent(last, hierarchy[0]) { return [hierarchy[1]] }
+            // Music/Artist still needs the self-titled album level. A matching album
+            // name in Music/Other Artist/Artist cannot authorize a different artist.
+            let albumLevel = context.dropLast(2).last.flatMap(categoryKind) == .music
+            if equivalent(last, hierarchy[0]) && !(isAlbum && albumLevel) { return [hierarchy[1]] }
+            if isAlbum && context.count >= 2 {
+                throw OrganizationError("The selected album folder is under a different album artist. Choose the matching artist or music library root.")
+            }
         }
         return nil
     }
 
-    private static func reuseExistingNames(_ requested: [String], metadata: MetadataSelection, title: String,
-                                            hierarchy: [String], root: RenameRoot,
-                                            directories: [LibraryDirectorySnapshot]) throws -> [String] {
-        var result: [String] = []
+    private static func reuseExistingNames(from selected: [String], appending requested: [String],
+                                            metadata: MetadataSelection, hierarchy: [String],
+                                            contents: [[String]: [String]]) throws -> [String] {
+        // The chooser has already bound this exact category. Resolve only its descendants.
+        var result = selected
         for component in requested {
-            let parent = directories.first { $0.destination.rootID == root.id && $0.destination.parentComponents == result }
+            let names = contents[result] ?? []
             let isTitleFolder = metadata.kind != .music && component == hierarchy[0]
-            let matches = (parent?.occupantNames ?? []).filter { name in
+            let matches = names.filter { name in
                 if isTitleFolder { return folderMatches(name, expected: component, metadata: metadata) }
                 if metadata.kind == .episode, component == hierarchy.last, let season = seasonNumber(name) { return season == metadata.season }
                 return equivalent(name, component)
@@ -160,7 +181,7 @@ public enum LibraryOrganization {
             }
             let resolved = matches.first ?? component
             if matches.isEmpty, isTitleFolder,
-               (parent?.occupantNames ?? []).contains(where: { hasAnnotation($0, expected: component) }) {
+               names.contains(where: { annotation($0, expected: component) != nil }) {
                 throw OrganizationError("An existing title-and-year folder has a different catalog identifier. Confirm the intended identity before creating another folder.")
             }
             result.append(resolved)
@@ -208,29 +229,37 @@ public enum LibraryOrganization {
         return Int(name[match].filter(\.isNumber))
     }
     private static func hasOtherYear(_ name: String, title: String, year: Int?) -> Bool {
+        let name = name.precomposedStringWithCanonicalMapping
         let pattern = "(?i)^" + NSRegularExpression.escapedPattern(for: title) + #" \(([0-9]{4})\)"#
         guard let regex = try? NSRegularExpression(pattern: pattern),
               let match = regex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
               let range = Range(match.range(at: 1), in: name) else { return false }
         return Int(name[range]) != year
     }
-    private static func hasAnnotation(_ name: String, expected: String) -> Bool {
-        let pattern = "(?i)^" + NSRegularExpression.escapedPattern(for: expected) + #" [\[{].+[\]}]$"#
-        return name.range(of: pattern, options: .regularExpression) != nil
+    private static func annotation(_ name: String, expected: String) -> String? {
+        let normalized = name.precomposedStringWithCanonicalMapping
+        guard let prefix = normalized.range(of: expected + " ", options: [.anchored, .caseInsensitive],
+                                            locale: Locale(identifier: "en_US_POSIX")) else { return nil }
+        let suffix = normalized[prefix.upperBound...]
+        guard suffix.count > 2 else { return nil }
+        let label = suffix.dropFirst().dropLast().lowercased()
+        switch (suffix.first, suffix.last) {
+        case ("{", "}"), ("[", "]"): return label
+        case ("(", ")"):
+            return label.range(of: #"^(?:tmdb|tvdb|imdb)(?:id)?-(?:tt)?[0-9]+$"#, options: .regularExpression) != nil ? label : nil
+        default: return nil
+        }
     }
     private static func folderMatches(_ name: String, expected: String, metadata: MetadataSelection,
                                        allowTitleOnly: String? = nil) -> Bool {
         if equivalent(name, expected) || allowTitleOnly.map({ equivalent(name, $0) }) == true { return true }
-        guard case .catalog(let identity, _) = metadata.provenance,
+        guard let label = annotation(name, expected: expected), case .catalog(let identity, _) = metadata.provenance,
               (metadata.kind == .movie && identity.kind == .movie) ||
                 (metadata.kind == .episode && [.episode, .series].contains(identity.kind)),
               [.tmdb, .tvdb].contains(identity.provider) else { return false }
         let record = metadata.kind == .episode ? (identity.seriesID ?? identity.recordID) : identity.recordID
         guard !record.isEmpty, record.allSatisfy(\.isNumber) else { return false }
         let provider = identity.provider == .tmdb ? "tmdb" : "tvdb"
-        let prefix = NSRegularExpression.escapedPattern(for: expected)
-        let identifier = NSRegularExpression.escapedPattern(for: record)
-        let pattern = "(?i)^" + prefix + " (?:\\{" + provider + "(?:id)?-" + identifier + "\\}|\\[" + provider + "(?:id)?-" + identifier + "\\])$"
-        return name.range(of: pattern, options: .regularExpression) != nil
+        return label == "\(provider)-\(record)" || label == "\(provider)id-\(record)"
     }
 }

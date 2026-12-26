@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import ReelFinchDomain
 import ReelFinchFileSystem
@@ -81,6 +82,59 @@ struct RenameExecutionTests {
         #expect(try fixture.contents(destination) == "unicode fixture")
     }
 
+    @Test("An external case or normalization change invalidates the frozen source",
+          arguments: ["caf\u{e9}.mkv", "Cafe\u{301}.mkv"])
+    func changedSourceSpellingBlocks(_ changed: String) async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        let original = "Caf\u{e9}.mkv"
+        let temporary = "Intermediate.mkv"
+        try fixture.write(temporary, contents: "unchanged payload")
+        // Pass exact UTF-8 spellings to Darwin without a URL conversion on either rename.
+        let folder = open(fixture.root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        try #require(folder >= 0)
+        defer { close(folder) }
+        func renameFixture(_ from: String, _ to: String) throws {
+            let status = renameatx_np(folder, from, folder, to, UInt32(RENAME_EXCL))
+            try #require(status == 0)
+        }
+        try renameFixture(temporary, original)
+        let engine = RenameCoordinator(journalDirectory: fixture.journals)
+        let plan = try await makePlan(engine: engine, fixture: fixture, names: [original: "Final.mkv"])
+        try #require(plan.entries.first?.source.leafName.utf8.elementsEqual(original.utf8) == true)
+        try #require(try await engine.preflight(root: fixture.root, plan: plan).isEmpty)
+        try renameFixture(original, temporary)
+        try renameFixture(temporary, changed)
+        let observed = try #require(try fixture.names().first)
+        try #require(observed.utf8.elementsEqual(changed.utf8))
+        let issues = try await engine.preflight(root: fixture.root, plan: plan)
+        #expect(issues.contains { $0.fileID == plan.entries.first?.source.id && $0.code == "preflight" })
+        await #expect(throws: (any Error).self) { try await engine.execute(root: fixture.root, plan: plan) }
+        #expect(try await engine.history().isEmpty)
+        #expect(try fixture.names().map { Data($0.utf8) } == [Data(changed.utf8)])
+        #expect(try fixture.contents(changed) == "unchanged payload")
+    }
+
+    @Test("A case change after intent leaves the externally renamed file in place")
+    func sourceSpellingChangesDuringIntent() async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        let source = try fixture.write("Original.mkv", contents: "unchanged payload")
+        let hooks = FileSystemHooks { event, step in
+            guard event == "afterIntent", step == 1 else { return }
+            let temporary = fixture.root.appendingPathComponent("Intermediate.mkv")
+            try FileManager.default.moveItem(at: source, to: temporary)
+            try FileManager.default.moveItem(at: temporary, to: fixture.root.appendingPathComponent("original.mkv"))
+        }
+        let engine = RenameCoordinator(journalDirectory: fixture.journals, hooks: hooks)
+        let plan = try await makePlan(engine: engine, fixture: fixture, names: ["Original.mkv": "Final.mkv"])
+        let report = try await engine.execute(root: fixture.root, plan: plan)
+        #expect(!report.isComplete)
+        #expect(report.lastDurableSequence == 2)
+        #expect(try fixture.names() == ["original.mkv"])
+        #expect(try fixture.contents("original.mkv") == "unchanged payload")
+    }
+
     @Test("A destination occupied by an unselected file blocks without mutation")
     func existingDestinationBlocks() async throws {
         let fixture = try FileSystemFixture()
@@ -121,7 +175,7 @@ struct RenameExecutionTests {
         #expect(try fixture.contents("Original.mkv") == "externally changed content")
     }
 
-    @Test("Exclusive rename preserves a destination created after preflight")
+    @Test("A destination occupied after preflight leaves the original unstaged")
     func concurrentDestinationCreation() async throws {
         let fixture = try FileSystemFixture()
         defer { fixture.remove() }
@@ -134,18 +188,91 @@ struct RenameExecutionTests {
         let report = try await engine.execute(root: fixture.root, plan: plan)
         #expect(!report.isComplete)
         #expect(try fixture.contents("New.mkv") == "concurrent foreign bytes")
-        let remaining = try fixture.names().filter { $0 != "New.mkv" }
-        #expect(remaining.count == 1)
-        if let preserved = remaining.first { #expect(try fixture.contents(preserved) == "source") }
+        #expect(report.lastDurableSequence == 1)
+        #expect(report.entries.first?.outcome == .notStarted)
+        #expect(try fixture.names() == ["New.mkv", "Original.mkv"])
+        #expect(try fixture.contents("Original.mkv") == "source")
     }
 
-    @Test("Source substitution at the syscall boundary is detected and preserves available bytes")
-    func sourceSubstitutionIsDetected() async throws {
+    @Test("A new conflict between groups preserves the completed group and leaves the next source visible")
+    func destinationOccupiedBetweenGroups() async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        try fixture.write("One.mkv", contents: "first")
+        try fixture.write("Two.mkv", contents: "second")
+        let hooks = FileSystemHooks { event, step in
+            if event == "afterComponent", step == 2 { try fixture.write("New Two.mkv", contents: "foreign") }
+        }
+        let engine = RenameCoordinator(journalDirectory: fixture.journals, hooks: hooks)
+        let plan = try await makePlan(engine: engine, fixture: fixture,
+            names: ["One.mkv": "New One.mkv", "Two.mkv": "New Two.mkv"])
+        let report = try await engine.execute(root: fixture.root, plan: plan)
+        #expect(!report.isComplete)
+        #expect(report.entries.map(\.outcome) == [.completed, .notStarted])
+        let history = try #require(try await engine.history().first)
+        #expect(history.outcomes.map(\.outcome) == report.entries.map(\.outcome))
+        #expect(try fixture.names() == ["New One.mkv", "New Two.mkv", "Two.mkv"])
+        #expect(try fixture.contents("New One.mkv") == "first")
+        #expect(try fixture.contents("Two.mkv") == "second")
+        #expect(try fixture.contents("New Two.mkv") == "foreign")
+    }
+
+    @Test("A late subtitle conflict stops the whole group before the first staging rename",
+          arguments: ["afterPreflight", "afterIntent"])
+    func companionDestinationConflict(_ boundary: String) async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        try fixture.write("Film.mkv", contents: "movie")
+        try fixture.write("Film.srt", contents: "subtitle")
+        let hooks = FileSystemHooks { event, step in
+            if event == boundary, step <= 1 { try fixture.write("Final.srt", contents: "foreign") }
+        }
+        let engine = RenameCoordinator(journalDirectory: fixture.journals, hooks: hooks)
+        let plan = try await makePlan(engine: engine, fixture: fixture,
+            names: ["Film.mkv": "Final.mkv", "Film.srt": "Final.srt"], groupID: UUID())
+        try #require(plan.entries.first?.source.leafName == "Film.mkv")
+        let report = try await engine.execute(root: fixture.root, plan: plan)
+        #expect(!report.isComplete)
+        #expect(report.lastDurableSequence == (boundary == "afterPreflight" ? 1 : 2))
+        #expect(report.entries.first?.outcome == (boundary == "afterPreflight" ? .notStarted : .recoveryRequired))
+        #expect(report.entries.last?.outcome == .notStarted)
+        let history = try #require(try await engine.history().first)
+        #expect(history.outcomes.map(\.outcome) == report.entries.map(\.outcome))
+        #expect(try fixture.names() == ["Film.mkv", "Film.srt", "Final.srt"])
+        #expect(try fixture.contents("Film.mkv") == "movie")
+        #expect(try fixture.contents("Film.srt") == "subtitle")
+        #expect(try fixture.contents("Final.srt") == "foreign")
+    }
+
+    @Test("Exclusive publication preserves a destination arriving at the final syscall")
+    func destinationArrivesAtPublication() async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        try fixture.write("Original.mkv", contents: "source")
+        let hooks = FileSystemHooks { event, step in
+            if event == "beforeRename", step == 2 { try fixture.write("New.mkv", contents: "foreign") }
+        }
+        let engine = RenameCoordinator(journalDirectory: fixture.journals, hooks: hooks)
+        let plan = try await makePlan(engine: engine, fixture: fixture, names: ["Original.mkv": "New.mkv"])
+        let report = try await engine.execute(root: fixture.root, plan: plan)
+        #expect(!report.isComplete)
+        #expect(report.lastDurableSequence == 4)
+        #expect(report.entries.first?.outcome == .recoveryRequired)
+        let names = try fixture.names()
+        let staged = try #require(names.first { $0.hasPrefix(".reelfinch-") })
+        #expect(names.count == 2)
+        #expect(try fixture.contents(staged) == "source")
+        #expect(try fixture.contents("New.mkv") == "foreign")
+    }
+
+    @Test("Substitution during the intent flush or at the syscall is detected and preserves available bytes",
+          arguments: ["afterIntent", "beforeRename"])
+    func sourceSubstitutionIsDetected(_ boundary: String) async throws {
         let fixture = try FileSystemFixture()
         defer { fixture.remove() }
         try fixture.write("Original.mkv", contents: "reviewed source bytes")
         let hooks = FileSystemHooks { event, step in
-            if event == "beforeRename", step == 1 {
+            if event == boundary, step == 1 {
                 try FileManager.default.moveItem(at: fixture.root.appendingPathComponent("Original.mkv"),
                                                 to: fixture.root.appendingPathComponent("External saved.mkv"))
                 try fixture.write("Original.mkv", contents: "externally substituted bytes")
@@ -160,9 +287,10 @@ struct RenameExecutionTests {
         #expect(try fixture.contents("External saved.mkv") == "reviewed source bytes")
         let others = try fixture.names().filter { $0 != "External saved.mkv" }
         #expect(others.count == 1)
-        if let substituted = others.first {
-            #expect(try fixture.contents(substituted) == "externally substituted bytes")
-        }
+        let substituted = try #require(others.first)
+        if boundary == "afterIntent" { #expect(substituted == "Original.mkv") }
+        else { #expect(substituted.hasPrefix(".reelfinch-")) }
+        #expect(try fixture.contents(substituted) == "externally substituted bytes")
         let recovery = try await engine.recoveryPlan(root: fixture.root, operationID: report.operationID, direction: .continueRenaming)
         #expect(!recovery.issues.isEmpty)
         await #expect(throws: (any Error).self) { try await engine.execute(root: fixture.root, plan: recovery) }

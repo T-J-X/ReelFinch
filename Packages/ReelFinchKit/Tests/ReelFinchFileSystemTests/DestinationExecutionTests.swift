@@ -74,20 +74,21 @@ struct DestinationExecutionTests {
         let (plan, roots) = try await movingPlan(engine: engine, fixture: fixture)
         let report = try await engine.execute(roots: roots, plan: plan)
         #expect(!report.isComplete)
+        #expect(report.lastDurableSequence == 1)
+        #expect(report.entries.first?.outcome == .notStarted)
         #expect(try fixture.contents("Library/New.mkv") == "foreign bytes")
         let remaining = try FileManager.default.contentsOfDirectory(atPath: fixture.root.appendingPathComponent("Inbox").path)
-        let preserved = try #require(remaining.first)
-        #expect(remaining.count == 1)
-        #expect(try fixture.contents("Inbox/" + preserved) == "reviewed bytes")
+        #expect(remaining == ["One.mkv"])
+        #expect(try fixture.contents("Inbox/One.mkv") == "reviewed bytes")
     }
 
-    @Test("Replacing a destination after preflight stops before staging any source")
-    func destinationRootSubstitutionStopsBeforeMutation() async throws {
+    @Test("A replaced destination stops staging or publication at the next write", arguments: [0, 1, 2])
+    func destinationRootSubstitutionStopsBeforeMutation(_ boundary: Int) async throws {
         let fixture = try FileSystemFixture()
         defer { fixture.remove() }
         try fixture.write("Inbox/One.mkv", contents: "reviewed bytes")
-        let engine = RenameCoordinator(journalDirectory: fixture.journals, hooks: FileSystemHooks { event, _ in
-            if event == "afterPreflight" {
+        let engine = RenameCoordinator(journalDirectory: fixture.journals, hooks: FileSystemHooks { event, step in
+            if event == (boundary == 0 ? "afterPreflight" : "afterIntent"), step == boundary {
                 try FileManager.default.moveItem(at: fixture.root.appendingPathComponent("Library"),
                     to: fixture.root.appendingPathComponent("Displaced"))
                 try FileManager.default.createDirectory(at: fixture.root.appendingPathComponent("Library"), withIntermediateDirectories: false)
@@ -96,8 +97,51 @@ struct DestinationExecutionTests {
         let (plan, roots) = try await movingPlan(engine: engine, fixture: fixture)
         let report = try await engine.execute(roots: roots, plan: plan)
         #expect(!report.isComplete)
+        #expect(report.lastDurableSequence == [1, 2, 4][boundary])
+        for folder in ["Library", "Displaced"] {
+            #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.appendingPathComponent(folder).path).isEmpty)
+        }
+        let remaining = try FileManager.default.contentsOfDirectory(atPath: fixture.root.appendingPathComponent("Inbox").path)
+        try #require(remaining.count == 1)
+        let leaf = try #require(remaining.first)
+        if boundary == 2 { #expect(leaf.hasPrefix(".reelfinch-")) }
+        else { #expect(leaf == "One.mkv") }
+        #expect(try fixture.contents("Inbox/" + leaf) == "reviewed bytes")
+        let operation = try #require(try await engine.history().first)
+        #expect(operation.outcomes.first?.lastRecordedLeaf == leaf)
+        #expect(operation.outcomes.first?.outcome == (boundary == 0 ? .notStarted : .recoveryRequired))
+    }
+
+    @Test("An enclosing folder changed only in case invalidates a reviewed destination")
+    func changedAncestorSpellingBlocks() async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        try fixture.write("Inbox/One.mkv", contents: "reviewed bytes")
+        try fixture.write("Library/Series/Season 01/Marker.txt", contents: "retained")
+        let inbox = fixture.root.appendingPathComponent("Inbox")
+        let library = fixture.root.appendingPathComponent("Library")
+        let engine = RenameCoordinator(journalDirectory: fixture.journals)
+        let scan = try await engine.scan(root: inbox, request: ScanRequest(rootID: UUID()))
+        let inventory = try await engine.resolveDestinations(root: library, rootID: UUID(),
+            requestedPaths: [["Series", "Season 01"]])
+        let destination = try #require(inventory.directories.first?.destination)
+        let source = try #require(scan.files.first)
+        let entry = RenameEntry(source: source, destinationLeaf: "New.mkv", groupID: UUID(), destination: destination)
+        let plan = RenamePlan(rootID: scan.rootID, rootIdentity: scan.rootIdentity, generation: UUID(), entries: [entry],
+            additionalRoots: [.init(id: inventory.rootID, identity: inventory.rootIdentity)])
+        let roots = [scan.rootID: inbox, inventory.rootID: library]
+        try #require(try await engine.preflight(roots: roots, plan: plan).isEmpty)
+        let moved = library.appendingPathComponent("Intermediate")
+        try FileManager.default.moveItem(at: library.appendingPathComponent("Series"), to: moved)
+        try FileManager.default.moveItem(at: moved, to: library.appendingPathComponent("series"))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: library.path) == ["series"])
+        let issues = try await engine.preflight(roots: roots, plan: plan)
+        #expect(issues.contains { $0.fileID == source.id && $0.code == "preflight" })
+        await #expect(throws: (any Error).self) { try await engine.execute(roots: roots, plan: plan) }
+        #expect(try await engine.history().isEmpty)
         #expect(try fixture.contents("Inbox/One.mkv") == "reviewed bytes")
-        #expect(!fixture.exists("Library/New.mkv") && !fixture.exists("Displaced/New.mkv"))
+        #expect(try fixture.contents("Library/series/Season 01/Marker.txt") == "retained")
+        #expect(!fixture.exists("Library/series/Season 01/New.mkv"))
     }
 
     @Test("Missing destination grants and linked target roots fail before mutation")
