@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 470 630" role="img" aria-labelledby="title desc">
+<title id="title">ReelFinch workflow diagram</title>
+<desc id="desc">Import: Select files and eligible companions.; Identify: Edit metadata or choose a catalog.; Review: Compare names and freeze the plan.; Apply: Track outcomes and validated Undo.. Preview is read-only. Apply uses the frozen reviewed plan.</desc>
+<defs>
+<linearGradient id="bg" x2="1" y2="1"><stop stop-color="#142945"/><stop offset="1" stop-color="#0a101e"/></linearGradient>
+<linearGradient id="card" x2="1" y2="1"><stop stop-color="#182b45"/><stop offset="1" stop-color="#0a101e"/></linearGradient>
+</defs>
+<rect x="1" y="1" width="468" height="628" rx="23" fill="url(#bg)" stroke="#93bafa" stroke-opacity=".32"/>
+<g font-family="Inter, Arial, sans-serif">
+<text x="26" y="36" font-size="13" font-weight="bold" fill="#93bafa">REELFINCH / NAMING WORKFLOW</text>
+<text x="26" y="70" font-size="25" font-weight="bold" fill="#f5f2e8">Review before action</text>
+<rect x="26" y="94" width="418" height="102" rx="15" fill="url(#card)" stroke="#93bafa" stroke-opacity=".34"/>
+<circle cx="57" cy="121" r="15" fill="#93bafa" fill-opacity=".16"/>
+<text x="47" y="126" font-size="12" font-weight="bold" fill="#93bafa">01</text>
+<text x="82" y="126" font-size="22" font-weight="bold" fill="#f7f3e9">Import</text>
+<text x="82" y="152" font-size="17" font-weight="normal" fill="#bac8dc">Select files and</text>
+<text x="82" y="174" font-size="17" font-weight="normal" fill="#bac8dc">eligible companions.</text>
+<path d="M235 200 v10 m-5 -5 l5 5 5 -5" stroke="#93bafa" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="26" y="215" width="418" height="102" rx="15" fill="url(#card)" stroke="#93bafa" stroke-opacity=".34"/>
+<circle cx="57" cy="242" r="15" fill="#93bafa" fill-opacity=".16"/>
+<text x="47" y="247" font-size="12" font-weight="bold" fill="#93bafa">02</text>
+<text x="82" y="247" font-size="22" font-weight="bold" fill="#f7f3e9">Identify</text>
+<text x="82" y="273" font-size="17" font-weight="normal" fill="#bac8dc">Edit metadata or</text>
+<text x="82" y="295" font-size="17" font-weight="normal" fill="#bac8dc">choose a catalog.</text>
+<path d="M235 321 v10 m-5 -5 l5 5 5 -5" stroke="#93bafa" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="26" y="336" width="418" height="102" rx="15" fill="url(#card)" stroke="#93bafa" stroke-opacity=".34"/>
+<circle cx="57" cy="363" r="15" fill="#93bafa" fill-opacity=".16"/>
+<text x="47" y="368" font-size="12" font-weight="bold" fill="#93bafa">03</text>
+<text x="82" y="368" font-size="22" font-weight="bold" fill="#f7f3e9">Review</text>
+<text x="82" y="394" font-size="17" font-weight="normal" fill="#bac8dc">Compare names and</text>
+<text x="82" y="416" font-size="17" font-weight="normal" fill="#bac8dc">freeze the plan.</text>
+<path d="M235 442 v10 m-5 -5 l5 5 5 -5" stroke="#93bafa" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="26" y="457" width="418" height="102" rx="15" fill="url(#card)" stroke="#93bafa" stroke-opacity=".34"/>
+<circle cx="57" cy="484" r="15" fill="#93bafa" fill-opacity=".16"/>
+<text x="47" y="489" font-size="12" font-weight="bold" fill="#93bafa">04</text>
+<text x="82" y="489" font-size="22" font-weight="bold" fill="#f7f3e9">Apply</text>
+<text x="82" y="515" font-size="17" font-weight="normal" fill="#bac8dc">Track outcomes</text>
+<text x="82" y="537" font-size="17" font-weight="normal" fill="#bac8dc">and validated Undo.</text>
+<text x="26" y="590" font-size="15" font-weight="normal" fill="#bac8dc">Preview is read-only.</text>
+<text x="26" y="612" font-size="15" font-weight="normal" fill="#bac8dc">Apply uses the frozen reviewed plan.</text>
+</g>
+</svg>
