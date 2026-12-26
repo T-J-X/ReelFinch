@@ -1,6 +1,8 @@
 # ReelFinch 1.0 local delivery and completion evidence — 17 October 2026
 
-**Current verified local delivery: ReelFinch 1.0 (16).** Normal production Release, complete 282-function package suite, DMG/PKG payload verification, 3 production startup sessions, and 20 targeted native XCTest UI automation methods passed without runner timeouts.
+> **26 December 2026.** See the [cloud handoff](CLOUD_HANDOFF.md) for the reviewed source and current verification. The recovered `Info.plist` declares 0.1.14 (15). The earlier Mac results below apply only to their recorded inputs. No current Mac build or installer has been verified.
+
+**The 17 October report identified ReelFinch 1.0 (16).** Normal production Release, complete 282-function package suite, DMG/PKG payload verification, 3 production startup sessions, and 20 targeted native XCTest UI automation methods passed without runner timeouts.
 
 ### Implemented Innovations
 - **First-Class Motorsport & Multi-Category Engine:** Integrated full support in `ReelFinchDomain` for Formula 1, Formula 2, Formula 3, Formula E, MotoGP, Moto2, Moto3, IndyCar, WEC (24 Hours of Le Mans), NASCAR, Supercars, and DTM stem parsing (`parseMotorsport`). Auto-maps 4-digit seasons (e.g. `Season 2024`), sessions (`Race`, `Feature Race`, `Sprint`, `Sprint Qualifying`, `Qualifying`, `FP1`, `FP2`, `FP3`, `Warmup`), specials (`Ted's Notebook`, `Pre-Race`, `Post-Race`, `Press Conference`), round numbers, and Grand Prix titles to standard Plex and Jellyfin media server specifications.

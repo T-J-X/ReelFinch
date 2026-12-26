@@ -1,5 +1,28 @@
 # ReelFinch production-polish work board
 
+## Cloud recovery and rename reliability — 26 December 2026
+
+All bounded work packets have returned to the coordinator. Integration is on the isolated branch `cloud/reliable-rename-organize` above local snapshot `30e8e66`. The supplied Drive Git directory had no commits or remotes. The coordinator owns the consolidated diff, portable verification and [Mac acceptance handoff](CLOUD_HANDOFF.md). No desktop, deployment, real media, live providers or global settings were used.
+
+The table records ownership during each packet. Read-only reviews returned findings to the coordinator for integration. Portable checks cover the production planner and history logic. Native behavior remains unverified.
+
+| Packet | Owner and exclusive paths | Acceptance |
+| --- | --- | --- |
+| Organization and companions | `/root/organization` owns Domain `LibraryOrganization.swift`, `RenamePlanner.swift` and their two matching test files | Explicit reliable routing, existing folder reuse and unambiguous projected companions. Synthetic Swift Testing cases. |
+| Last checks before moves | `/root/lifecycle` owns FileSystem `Executor.swift`, `FileAccess.swift`, `Preflight.swift` plus `RenameExecutionTests.swift` and `DestinationExecutionTests.swift` | Stop on intervening changes and collisions while preserving swaps and case-only renames. APFS execution requires a Mac. |
+| Dual Rail | `/root/workspace` owns `MagneticMatchBridge.swift` and `AcceptanceCompletionUITests.swift` | Source-bound comparisons and an isolated native regression for a later Mac run. |
+| Parser and naming validation | `/root/organization` owns `FilenameParser.swift`, `ManualMetadata.swift`, `ReadOnlyNamePreview.swift`, `NamingEngine.swift` and matching Domain tests | Explicit numbering wins, no inferred round 1, no invented episode titles, invalid edition handling. Root supplies the parsed session hint contract. |
+| Independent quality review | `/root/lifecycle` reads import and organization changes | No edits or builds. Check import boundaries and projected destination conflicts. |
+| Mac workflow test | `/root/workspace` owns `ReelFinchUITests/ReelFinchUITests.swift` | Add native coverage for Load Files, Rescan, direct Edit and History with disposable synthetic data. |
+| Late occupation | `/root/lifecycle` owns Domain `RenamePlanner.swift`, FileSystem `Preflight.swift`, and `RenamePlannerTests.swift`, `RenameExecutionTests.swift` | Recheck projected video ownership against live directory entries before Apply. Preserve historical Undo and recovery. |
+| Recovery architecture and release review | `/root/organization` reads journal and recovery contracts. `/root/workspace` reads build and release gates. | Independent review only, no mutable paths or builds. |
+| Dependency grouping | `/root/lifecycle` owns FileSystem `Preflight.swift`, `FileAccess.swift`, `PlannedDirectories.swift`, `ExecutionGroups.swift` and `Tests/ReelFinchFileSystemTests/Portable/ExecutionGroupTests.swift` | Exercise production grouping and directory resolution under Linux. |
+| End-to-end planning | `/root/organization` owns `Tests/ReelFinchDomainTests/ImportOrganizationWorkflowTests.swift` | Cover import, review, organization and frozen plan with pure synthetic metadata. |
+| Stale history integration | `/root/lifecycle` owns only `Tests/ReelFinchFileSystemTests/HistoryLineageTests.swift` | Native fault-injection coverage for stale review, completed child and newer dependency. |
+| Large library routing | `/root/organization` owns Domain `LibraryOrganization.swift` and `LibraryOrganizationTests.swift` | Eliminate repeated full directory scans when fitting large existing libraries and test ambiguous labels. |
+| Native integration audit | `/root/workspace` reads the integrated app and package interface | Independent source review only. |
+| Integration, testing and release readiness | `/root` owns all remaining paths, shared build outputs, branch and evidence | Verify Drive data, run portable checks and review each packet. Keep native gates separate. |
+
 ## Local delivery frozen — 10 October 2026
 
 Current source and verified local Release/DMG/PKG are **0.1.14 (15)**, candidate `0b06395fe9b4c9f339f3e70b4d327b69f3392daf15b2b4f46d18cd817971296e`. Root owns every returned product, test, helper, document and evidence path. Shared builds and desktop work were serialized; all owned native children are independently absent in `owned-process-closure-r1.json` through `r8.json`. Build and desktop locks are released. Read-only final reviewers have no mutable paths.

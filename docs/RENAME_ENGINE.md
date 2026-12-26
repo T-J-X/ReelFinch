@@ -2,7 +2,15 @@
 
 > Current scope: movies, TV/anime and music support in-place renaming or reviewed same-volume destinations, including explicitly planned missing library folders. [SCOPE_UPDATES.md](SCOPE_UPDATES.md) supersedes the original in-place-only contract below. Actual implementation evidence is recorded in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
 
-## Current destination extension — 27 September 2026
+## Cloud source changes — 26 December 2026
+
+A fresh Apply rechecks companion ownership in existing target folders. Before staging a component, the executor checks all known target occupants. After each durable move intent it rechecks the named and held source, both parent directories and the journal binding. A rename still requires `RENAME_EXCL` and verified observations. Other processes can act between the last check and the syscall.
+
+A new history header is flushed in a private `.pending` file and published exclusively as `.rflog` before media operations. An unpublished file never authorizes a move. Interrupted intents can be resolved by a later child operation. Observed file moves must match the preceding intent in schemas 1–3. Before executing a recovery preview, the coordinator rechecks the related journal family and operations on the same physical files. Undo needs the exact recorded final location. A completed recovery resolves its ancestors even when writing a compatibility marker was interrupted.
+
+See the [cloud handoff](CLOUD_HANDOFF.md) for tested scope, native gates and retained evidence.
+
+## Destination extension — 27 September 2026
 
 Optional destination roots, exact parent addresses and planned-directory descriptors extend the original plan. Absent additions remain omitted from JSON so historical canonical digests are preserved. An existing destination has its actual parent identity; a missing destination may have no identity only when its exact path has a validated planned-directory descriptor anchored to an existing verified ancestor.
 

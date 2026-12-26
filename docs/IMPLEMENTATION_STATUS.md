@@ -1,8 +1,27 @@
 # ReelFinch implementation status
 
-## Current 1.0 (16) local delivery — 17 October 2026
+> **26 December 2026.** See the [cloud handoff](CLOUD_HANDOFF.md) for the reviewed source and current verification. The recovered `Info.plist` declares 0.1.14 (15). The earlier Mac results below apply only to their recorded inputs. No current Mac build or installer has been verified.
 
-**Current verified local delivery: ReelFinch 1.0 (16).** Complete 10-pass UI/UX audit, Liquid Glass 2026/2027 visual architecture, multi-category motorsport engine, and refinement completed. Normal production Release, package suite, DMG/PKG payload verification, 3 production startup sessions, and 20 targeted native XCTest UI automation methods passed without runner timeouts.
+## Cloud review — 26 December 2026
+
+**Source only, awaiting native qualification.** The isolated branch `cloud/reliable-rename-organize` began at local Drive snapshot `30e8e66e26e49dd4524cbb85ce7261be734d1a7d`. The tested app and package revision is `b57d53e836dc47717fe8ade06a9a37c966c893b4`. The source declares 0.1.14 (15). The 17 October 1.0 (16) report cannot establish an executable version for this checkout. The [handoff](CLOUD_HANDOFF.md) records source inventory, version reconciliation, changed workflows, limits and exact Mac checks.
+
+The host was Debian 13 x86_64 with Swift 6.4.4. No native Apple SDK was available. Portable runs used synthetic data and offline fixtures. All three final runs passed the same **297 test functions** across 28 suites, comprising 226 Domain, 40 Providers and 31 in-memory FileSystem tests. These are three runs of one suite selection.
+
+| Check | Observed outcome |
+| --- | --- |
+| Recovered package before portability edits | `swift test --package-path Packages/ReelFinchKit` failed on the unavailable CryptoKit import in `Models.swift`. The portability-only revision then passed 170 Domain and 40 offline Providers functions. |
+| `swift test --package-path Packages/ReelFinchKit` | Passed all 297 portable functions. |
+| `./scripts/check_portable.sh debug` and `./scripts/check_portable.sh release` | Both passed 297 functions with Swift warnings as errors and a clean configuration-specific build. The cloud run set `REELFINCH_SWIFT_SCRATCH=/workspace/checks/final/clean-swiftpm`. |
+| Source and asset checks | Parsed 120 Swift source files. Linted Info.plist, entitlements and the Xcode project. Checked the shared scheme, 1,025 English strings, 28 image references in 12 asset manifests, six shell scripts and six Python scripts. |
+| Synthetic scale checks | Planned 5,000 videos with 5,000 companions. Matched all 10,000 recovery-index identities. These are in-memory checks only. |
+| `./scripts/build.sh -configuration Release -jobs 1` | Blocked with exit 127 at line 4 because `xcodebuild` is unavailable. No Release application, native test result, executable hash or installer is available for this revision. |
+
+The stored journal regression cases reproduced 15 failed assertions before the pairing fix. The subsequent 23 focused journal, history and recovery tests passed. macOS type checking, both APFS case modes, process interruption, source grants, real Apply/History/Undo, UI and accessibility, startup and packaging remain open. Historical desktop evidence below does not qualify this branch.
+
+## Historical 1.0 (16) report — 17 October 2026
+
+**The 17 October report identified ReelFinch 1.0 (16).** Complete 10-pass UI/UX audit, Liquid Glass 2026/2027 visual architecture, multi-category motorsport engine, and refinement completed. Normal production Release, package suite, DMG/PKG payload verification, 3 production startup sessions, and 20 targeted native XCTest UI automation methods passed without runner timeouts.
 
 Motorsport & Formula 1 naming engine expanded in `ReelFinchDomain` (Formula 1, 2, 3, E, MotoGP, Moto2, Moto3, IndyCar, WEC, NASCAR, Supercars, DTM stem parsing, broadcaster/release-group prefixes, 4-digit seasons, session mapping to Plex/Jellyfin standards). All 282 package tests pass (`swift test --package-path Packages/ReelFinchKit`). macOS 27 Tahoe Liquid Glass UI architecture, Magnetic Match Bridge, and comprehensive 10-pass UI/UX refinements implemented across workspace, sheets, settings, and micro-interactions.
 
