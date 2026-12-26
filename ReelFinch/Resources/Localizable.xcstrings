@@ -1113,6 +1113,16 @@
         }
       }
     },
+    "Changed files need a fresh metadata review.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Changed files need a fresh metadata review."
+          }
+        }
+      }
+    },
     "Changes the Dock icon. Finder uses the icon included with the installed app.": {
       "localizations": {
         "en": {
