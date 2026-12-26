@@ -2,37 +2,6 @@ import Foundation
 import Darwin
 import ReelFinchDomain
 
-func directoryAddressKey(rootID: UUID, components: [String]) -> String {
-    rootID.uuidString + "/" + components.joined(separator: "/")
-}
-
-func directoryCreationOrder(_ lhs: PlannedDirectory, _ rhs: PlannedDirectory) -> Bool {
-    if lhs.components.count != rhs.components.count { return lhs.components.count < rhs.components.count }
-    return lhs.id.utf8.lexicographicallyPrecedes(rhs.id.utf8)
-}
-
-func plannedDirectoryKey(_ directory: PlannedDirectory, caseSensitive: Bool) -> String {
-    directoryKey(directory.ancestorIdentity) + "/" + directory.missingComponents.map {
-        equivalentLeaf($0, caseSensitive: caseSensitive)
-    }.joined(separator: "/")
-}
-
-/// The reviewed plan keeps nil identities for absent folders. Runtime entries use only identities
-/// durably recorded after exclusive creation; this does not change the reviewed plan or its digest.
-func resolvedEntries(plan: RenamePlan, directoryIdentities: [String: FileIdentity]) throws -> [RenameEntry] {
-    try plan.entries.map { entry in
-        guard let destination = entry.destination, destination.parentIdentity == nil else { return entry }
-        let key = directoryAddressKey(rootID: destination.rootID, components: destination.parentComponents)
-        guard let identity = directoryIdentities[key] else {
-            throw FileSystemError.failure("A planned destination folder has no durable creation identity.")
-        }
-        return RenameEntry(id: entry.id, source: entry.source, destinationLeaf: entry.destinationLeaf,
-            groupID: entry.groupID, metadata: entry.metadata,
-            destination: RenameDestination(rootID: destination.rootID, parentComponents: destination.parentComponents,
-                parentIdentity: identity))
-    }
-}
-
 enum PlannedDirectories {
     /// Checks the complete missing-prefix graph and its existing anchors. It never adopts an occupant.
     static func check(access: OperationAccess, plan: RenamePlan) throws -> [PlannedDirectory] {

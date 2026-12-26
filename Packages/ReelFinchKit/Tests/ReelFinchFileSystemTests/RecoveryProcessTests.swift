@@ -85,6 +85,11 @@ struct RecoveryProcessTests {
         #expect(try await runCrashHelper(fixture: fixture, checkpoint: "beforeHeaderFlush", shape: "single") == 71)
         #expect(try fixture.names() == ["One.mkv"])
         #expect(try fixture.contents("One.mkv") == "first fixture identity")
+        let engine = RenameCoordinator(journalDirectory: fixture.journals)
+        #expect(try await engine.history().isEmpty)
+        let retry = try await makePlan(engine: engine, fixture: fixture, names: ["One.mkv": "New.mkv"])
+        #expect(try await engine.execute(root: fixture.root, plan: retry).isComplete)
+        #expect(try fixture.contents("New.mkv") == "first fixture identity")
     }
 }
 

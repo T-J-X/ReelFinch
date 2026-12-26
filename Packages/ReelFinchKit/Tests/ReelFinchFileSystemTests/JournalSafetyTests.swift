@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import ReelFinchFileSystem
 import Testing
+import Synchronization
 
 @Suite("Journal integrity", .enabled(if: fixtureVolumeIsAPFS, "Requires a local APFS temporary volume"))
 struct JournalSafetyTests {
@@ -74,17 +75,35 @@ struct JournalSafetyTests {
         let fixture = try FileSystemFixture()
         defer { fixture.remove() }
         try fixture.write("Original.mkv", contents: "original bytes")
+        let fault = HeaderFault()
         let hooks = FileSystemHooks { event, _ in
-            if event == "beforeHeaderFlush" { throw InjectedJournalFailure() }
+            if event == "beforeHeaderFlush", fault.isFirstAttempt() { throw InjectedJournalFailure() }
         }
         let engine = RenameCoordinator(journalDirectory: fixture.journals, hooks: hooks)
         let plan = try await makePlan(engine: engine, fixture: fixture, names: ["Original.mkv": "New.mkv"])
-        do {
-            let report = try await engine.execute(root: fixture.root, plan: plan)
-            #expect(!report.isComplete)
-        } catch { }
+        await #expect(throws: InjectedJournalFailure.self) { try await engine.execute(root: fixture.root, plan: plan) }
         #expect(try fixture.names() == ["Original.mkv"])
         #expect(try fixture.contents("Original.mkv") == "original bytes")
+        #expect(try await engine.history().isEmpty)
+        let retry = try await makePlan(engine: engine, fixture: fixture, names: ["Original.mkv": "New.mkv"])
+        #expect(try await engine.execute(root: fixture.root, plan: retry).isComplete)
+        #expect(try await engine.history().count == 1)
+        #expect(try fixture.contents("New.mkv") == "original bytes")
+    }
+
+    @Test("An externally linked journal cannot be reopened or appended to")
+    func linkedHistoryIsPreservedAndBlocked() async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        let (engine, operationID) = try await completedOperation(in: fixture)
+        let url = fixture.journals.appendingPathComponent("\(operationID.uuidString).rflog")
+        let bytes = try Data(contentsOf: url)
+        try FileManager.default.linkItem(at: url, to: fixture.directory.appendingPathComponent("preserved-link"))
+        let summary = try #require(try await engine.history().first)
+        #expect(!summary.isComplete && summary.entries.isEmpty)
+        await #expect(throws: (any Error).self) { try await engine.undoPlan(root: fixture.root, operationID: operationID) }
+        #expect(try Data(contentsOf: url) == bytes)
+        #expect(try fixture.contents("New.mkv") == "original bytes")
     }
 
     @Test("A second coordinator cannot own the same journal store")
@@ -100,6 +119,16 @@ struct JournalSafetyTests {
 }
 
 private struct InjectedJournalFailure: Error {}
+
+private final class HeaderFault: Sendable {
+    private let pending = Mutex(true)
+    func isFirstAttempt() -> Bool {
+        pending.withLock { value in
+            defer { value = false }
+            return value
+        }
+    }
+}
 
 private func completedOperation(in fixture: FileSystemFixture) async throws -> (RenameCoordinator, UUID) {
     try fixture.write("Original.mkv", contents: "original bytes")

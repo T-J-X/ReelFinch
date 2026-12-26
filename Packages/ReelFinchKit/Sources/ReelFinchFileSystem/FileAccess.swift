@@ -16,11 +16,6 @@ func posixFailure(_ operation: String) -> FileSystemError {
     return .failure("\(operation): \(String(cString: strerror(code))) (\(code)).")
 }
 
-func validLeaf(_ leaf: String, allowStaging: Bool = false) -> Bool {
-    !leaf.isEmpty && leaf != "." && leaf != ".." && !leaf.contains("/") && !leaf.contains("\0")
-        && (allowStaging || !leaf.hasPrefix(".reelfinch-"))
-}
-
 func objectIdentity(_ info: stat, volume: String) -> FileIdentity {
     FileIdentity(volumeUUID: volume, device: UInt64(UInt32(bitPattern: info.st_dev)), inode: UInt64(info.st_ino),
                  birthSeconds: Int64(info.st_birthtimespec.tv_sec), birthNanoseconds: Int64(info.st_birthtimespec.tv_nsec),
@@ -225,9 +220,4 @@ final class OperationAccess {
         guard let access = roots[rootID] else { throw FileSystemError.failure("A file location refers to an unreviewed folder grant.") }
         return access
     }
-}
-
-func equivalentLeaf(_ leaf: String, caseSensitive: Bool) -> String {
-    let normalized = leaf.precomposedStringWithCanonicalMapping
-    return caseSensitive ? normalized : normalized.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
 }

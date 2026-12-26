@@ -6,14 +6,20 @@ import PackageDescription
 #if os(Linux)
 let domainDependencies: [Target.Dependency] = ["COpenSSL"]
 let platformTargets: [Target] = [
-    .systemLibrary(name: "COpenSSL", pkgConfig: "libcrypto", providers: [.apt(["libssl-dev"])])
+    .systemLibrary(name: "COpenSSL", pkgConfig: "libcrypto", providers: [.apt(["libssl-dev"])]),
+    // Only pure journal validation, history projection and planning run on Linux.
+    .target(name: "ReelFinchFileSystem", dependencies: ["ReelFinchDomain"],
+            exclude: ["DestinationDiscovery.swift", "Executor.swift", "FileAccess.swift", "Journal.swift",
+                      "PlannedDirectories.swift", "Preflight.swift", "Recovery.swift", "RenameCoordinator.swift", "Scanner.swift"]),
+    .testTarget(name: "ReelFinchFileSystemTests", dependencies: ["ReelFinchDomain", "ReelFinchFileSystem"],
+                path: "Tests/ReelFinchFileSystemTests/Portable")
 ]
 let platformProducts: [Product] = []
 #else
 let domainDependencies: [Target.Dependency] = []
 let platformTargets: [Target] = [
     .target(name: "ReelFinchFileSystem", dependencies: ["ReelFinchDomain"]),
-    .testTarget(name: "ReelFinchFileSystemTests", dependencies: ["ReelFinchFileSystem"])
+    .testTarget(name: "ReelFinchFileSystemTests", dependencies: ["ReelFinchDomain", "ReelFinchFileSystem"])
 ]
 let platformProducts: [Product] = [
     .library(name: "ReelFinchFileSystem", targets: ["ReelFinchFileSystem"])

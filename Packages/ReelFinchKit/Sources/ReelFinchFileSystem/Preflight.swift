@@ -119,12 +119,6 @@ enum Preflight {
     }
 }
 
-func parentKey(_ source: FileSnapshot) -> String { directoryKey(source.parentIdentity) }
-
-func directoryKey(_ identity: FileIdentity) -> String {
-    "\(identity.volumeUUID):\(identity.inode):\(identity.birthSeconds):\(identity.birthNanoseconds)"
-}
-
 func verifySource(_ source: FileSnapshot, leaf: String, parent: Int32, access: RootAccess,
                   allowDeviceChange: Bool = true, parentComponents: [String]? = nil) throws {
     guard let info = try leafStat(leaf, in: parent), info.st_mode & S_IFMT == S_IFREG,
@@ -138,31 +132,4 @@ func verifySource(_ source: FileSnapshot, leaf: String, parent: Int32, access: R
           !(values.isUbiquitousItem == true && values.ubiquitousItemDownloadingStatus != .current && values.ubiquitousItemDownloadingStatus != .downloaded) else {
         throw FileSystemError.failure("Aliases, packages, and cloud placeholders cannot be renamed.")
     }
-}
-
-func executionComponents(_ entries: [RenameEntry], caseSensitive: Bool) -> [[RenameEntry]] {
-    let changed = entries.filter { !$0.isUnchanged }
-    var parents = Array(changed.indices)
-    func find(_ value: Int) -> Int {
-        var result = value
-        while parents[result] != result { result = parents[result] }
-        return result
-    }
-    func unite(_ lhs: Int, _ rhs: Int) { parents[find(rhs)] = find(lhs) }
-    var groups: [String: Int] = [:]
-    var sources: [String: Int] = [:]
-    for (index, entry) in changed.enumerated() {
-        let parent = parentKey(entry.source)
-        let key = entry.groupID.uuidString
-        if let other = groups[key] { unite(index, other) } else { groups[key] = index }
-        sources[parent + ":" + equivalentLeaf(entry.source.leafName, caseSensitive: caseSensitive)] = index
-    }
-    for (index, entry) in changed.enumerated() {
-        guard let identity = entry.destinationParentIdentity else { continue }
-        let key = directoryKey(identity) + ":" + equivalentLeaf(entry.destinationLeaf, caseSensitive: caseSensitive)
-        if let other = sources[key] { unite(index, other) }
-    }
-    var grouped: [Int: [RenameEntry]] = [:]
-    for (index, entry) in changed.enumerated() { grouped[find(index), default: []].append(entry) }
-    return grouped.values.sorted { $0[0].source.relativePath.utf8.lexicographicallyPrecedes($1[0].source.relativePath.utf8) }
 }
