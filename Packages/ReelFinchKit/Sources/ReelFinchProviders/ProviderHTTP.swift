@@ -59,6 +59,19 @@ public protocol ProviderHTTPTransport: Sendable {
     func send(_ request: ProviderHTTPRequest, maximumBytes: Int) async throws -> ProviderHTTPResponse
 }
 
+#if os(Linux)
+/// Offline test host. Inject a fixture transport to exercise a provider.
+/// FoundationNetworking lacks the native transport's bounded async byte stream.
+public struct URLSessionProviderTransport: ProviderHTTPTransport {
+    public init() {}
+    public func send(_ request: ProviderHTTPRequest, maximumBytes: Int) async throws -> ProviderHTTPResponse {
+        guard maximumBytes > 0 else { throw ProviderError.invalidRequest }
+        try validateProviderURL(request.url)
+        try Task.checkCancellation()
+        throw ProviderError.offline
+    }
+}
+#else
 private final class RejectRedirects: NSObject, URLSessionTaskDelegate, Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
@@ -115,6 +128,8 @@ public struct URLSessionProviderTransport: ProviderHTTPTransport {
         }
     }
 }
+
+#endif
 
 func validateProviderURL(_ url: URL) throws {
     guard url.scheme == "https", ["api.themoviedb.org", "api4.thetvdb.com", "musicbrainz.org", "itunes.apple.com", "api.jikan.moe"].contains(url.host),

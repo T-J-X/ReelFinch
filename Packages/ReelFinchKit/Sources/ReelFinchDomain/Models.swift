@@ -1,5 +1,9 @@
 import Foundation
+#if os(Linux)
+import COpenSSL
+#else
 import CryptoKit
+#endif
 
 /// A file's immutable identity and content-stability evidence, preserving timestamp precision.
 public struct FileIdentity: Sendable, Codable, Hashable {
@@ -447,6 +451,15 @@ public struct RenamePlan: Sendable, Codable, Hashable, Identifiable {
         guard let data = try? encoder.encode(Payload(id: id, rootID: rootID, rootIdentity: rootIdentity, generation: generation,
             entries: entries, issues: issues, policy: policy, createdAt: createdAt,
             additionalRoots: additionalRoots, plannedDirectories: plannedDirectories)) else { return nil }
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        #if os(Linux)
+        var digest = [UInt8](repeating: 0, count: Int(SHA256_DIGEST_LENGTH))
+        let success = data.withUnsafeBytes { bytes in
+            SHA256(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &digest) != nil
+        }
+        guard success else { return nil }
+        #else
+        let digest = SHA256.hash(data: data)
+        #endif
+        return digest.map { String(format: "%02x", $0) }.joined()
     }
 }
