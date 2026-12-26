@@ -1,0 +1,1605 @@
+import AppKit
+import Foundation
+import Observation
+import ReelFinchDomain
+import ReelFinchFileSystem
+import ReelFinchProviders
+
+@MainActor @Observable
+final class LibraryModel {
+    let settings: SettingsModel
+    private(set) var rows: [LibraryRow] = []
+    private(set) var visibleRows: [LibraryRow] = []
+    var selection: Set<UUID> = []
+    var filter: LibraryFilter = .all { didSet { updateVisibleRows() } }
+    var mediaFilter: LibraryMediaFilter = .all { didSet { updateVisibleRows() } }
+    var inclusionFilter: LibraryInclusionFilter = .all { didSet { updateVisibleRows() } }
+    var searchText = "" { didSet { updateVisibleRows() } }
+    var sortOrder = [KeyPathComparator(\LibraryRow.currentName)] { didSet { updateVisibleRows() } }
+    private(set) var folderURL: URL?
+    private(set) var statusMessage = "Choose a folder to start."
+    private(set) var isBusy = false
+    private(set) var isApplying = false
+    var isEditingFileMetadata = false
+    private var catalogPresentationID: UUID?
+    var errorMessage: String?
+    private(set) var previewPlan: RenamePlan?
+    private(set) var requestedManualEditRowID: UUID?
+    private(set) var namePreview: NamePreviewModel?
+    private(set) var batchMetadata: BatchMetadataModel?
+    private(set) var destinationEditor: DestinationModel?
+    private(set) var animeMapping: AnimeMappingModel?
+    private(set) var previewRows: [ReviewRow] = []
+    private(set) var previewPlannedDirectoryPaths: [String] = []
+    private(set) var previewIssues: [String] = []
+    private(set) var previewIssueDetails: [ReviewIssueRow] = []
+    private(set) var previewTitle = "Review Changes"
+    private(set) var previewActionTitle = "Rename Files"
+    private(set) var previewIsUndo = false
+    private(set) var previewIsRecovery = false
+    private(set) var history: [HistoryItem] = []
+
+    @ObservationIgnored private let access: FolderAccessStore
+    @ObservationIgnored private let coordinator: RenameCoordinator
+    @ObservationIgnored private let worker = AppStorageWorker()
+    @ObservationIgnored private let supportURL: URL
+    @ObservationIgnored private let launchArguments: [String]
+    @ObservationIgnored private var previewRootPaths: [UUID: String] = [:]
+    @ObservationIgnored private var workTask: Task<Void, Never>?
+    @ObservationIgnored private var presentationTask: Task<Void, Never>?
+    @ObservationIgnored private var filterTask: Task<Void, Never>?
+    @ObservationIgnored private var cancellation = FileOperationCancellation()
+    private var generation = UUID()
+    @ObservationIgnored private var presentationGeneration = UUID()
+    @ObservationIgnored private var isPreparingRows = false
+    @ObservationIgnored private var presentationDirty = false
+    @ObservationIgnored private var filterGeneration = UUID()
+    @ObservationIgnored private var rootID: UUID?
+    @ObservationIgnored private var rootIdentity: FileIdentity?
+    @ObservationIgnored private var activeScan: UUID?
+    @ObservationIgnored private var files: [FileSnapshot] = [] {
+        didSet { fileGeneration = UUID() }
+    }
+    private var fileGeneration = UUID()
+    @ObservationIgnored private var indexedFileGeneration: UUID?
+    @ObservationIgnored private var indexedFiles: [UUID: FileSnapshot] = [:]
+    @ObservationIgnored private var metadata: [UUID: MetadataSelection] = [:]
+    @ObservationIgnored private var originalProviderMetadata: [UUID: MetadataSelection] = [:]
+    @ObservationIgnored private var metadataRevisions: [UUID: UUID] = [:]
+    private var includedIDs: Set<UUID> = []
+    @ObservationIgnored private var candidates: [UUID: [MetadataCandidate]] = [:]
+    @ObservationIgnored private var candidateSearchErrors: [UUID: String] = [:]
+    @ObservationIgnored private var providerURLs: [UUID: URL] = [:]
+    @ObservationIgnored private var rowErrors: [UUID: String] = [:]
+    private var counts: [LibraryFilter: Int] = [:]
+    private var visibleIncludedCount = 0
+    private var scanComplete = false
+    private var scannedRecursively = true
+    @ObservationIgnored private var started = false
+    @ObservationIgnored private var fixtureRootID: UUID?
+    @ObservationIgnored private var selectionLimitedToImport = false
+    @ObservationIgnored private var pendingImportedLeaves: Set<String> = []
+    @ObservationIgnored private var importPanel: NSOpenPanel?
+    private var destinationConfiguration: DestinationConfiguration?
+    @ObservationIgnored private var batchGeneration: UUID?
+    @ObservationIgnored private var batchRevisions: [UUID: UUID] = [:]
+    @ObservationIgnored private var animeMappingGeneration: UUID?
+    @ObservationIgnored private var animeMappingRevision: UUID?
+    @ObservationIgnored private var animeMappingSource: LibraryRow?
+    #if DEBUG
+    @ObservationIgnored private let fixtureInterruptionGate: FixtureInterruptionGate?
+    #endif
+
+    init(settings: SettingsModel? = nil, launchArguments: [String] = ProcessInfo.processInfo.arguments) {
+        self.launchArguments = launchArguments
+        var support = URL.applicationSupportDirectory.appendingPathComponent("ReelFinch", isDirectory: true)
+        var testSession: UUID?
+        if launchArguments.contains("--ui-testing") {
+            let index = launchArguments.firstIndex(of: "--ui-test-session")
+            let session = index.flatMap { launchArguments.indices.contains($0 + 1) ? UUID(uuidString: launchArguments[$0 + 1]) : nil } ?? UUID()
+            testSession = session
+            support.append(path: "UITests/\(session.uuidString)", directoryHint: .isDirectory)
+        }
+        if let settings { self.settings = settings }
+        else if let testSession {
+            let suite = "app.reelfinch.UITests.\(testSession.uuidString)"
+            guard let preferences = UserDefaults(suiteName: suite) else {
+                preconditionFailure("Cannot create isolated UI-test preferences.")
+            }
+            self.settings = SettingsModel(preferences: preferences,
+                                          credentials: CredentialStore(service: suite))
+        } else { self.settings = SettingsModel() }
+        supportURL = support
+        access = FolderAccessStore(directory: support)
+        var hooks: FileSystemHooks?
+        #if DEBUG
+        if testSession != nil, launchArguments.contains("--ui-fixture"), launchArguments.contains("--ui-interrupt-after-first-rename") {
+            let gate = FixtureInterruptionGate()
+            fixtureInterruptionGate = gate
+            hooks = FileSystemHooks { event, _ in gate.handle(event) }
+        } else { fixtureInterruptionGate = nil }
+        #endif
+        coordinator = RenameCoordinator(journalDirectory: support.appendingPathComponent("Journal", isDirectory: true), hooks: hooks)
+        self.settings.onChange = { [weak self] in self?.settingsChanged() }
+        self.settings.onCredentialsWillChange = { [weak self] in self?.cancelWork(); self?.invalidatePreview() }
+    }
+
+    var folderName: String { folderURL?.lastPathComponent ?? "No Folder Selected" }
+    var selectedRow: LibraryRow? { selection.count == 1 ? rows.first { selection.contains($0.id) } : nil }
+    var includedCount: Int { includedIDs.count }
+    var hiddenIncludedCount: Int { max(0, includedCount - visibleIncludedCount) }
+    var readyCount: Int { counts[.ready, default: 0] }
+    var isBrowsingCatalogs: Bool { catalogPresentationID != nil }
+
+    func beginCatalogPresentation() -> UUID? {
+        guard canStartWorkspaceAction else { return nil }
+        let id = UUID()
+        catalogPresentationID = id
+        return id
+    }
+
+    @discardableResult
+    func endCatalogPresentation(_ id: UUID) -> Bool {
+        guard catalogPresentationID == id else { return false }
+        catalogPresentationID = nil
+        return true
+    }
+
+    var canStartWorkspaceAction: Bool {
+        !isBrowsingCatalogs && canInteractWithCatalogs
+    }
+    var canInteractWithCatalogs: Bool {
+        !isBusy && !isEditingFileMetadata && namePreview == nil && batchMetadata == nil &&
+            destinationEditor == nil && animeMapping == nil && previewPlan == nil
+    }
+    var canPreview: Bool { canStartWorkspaceAction && scanComplete && scannedRecursively == settings.includeSubfolders && !includedIDs.isEmpty }
+    var canPreviewNames: Bool { canPreview && previewPlan == nil && namePreview == nil }
+    var canApplyPreview: Bool {
+        guard let plan = previewPlan, !isBusy, plan.generation == generation, previewIssues.isEmpty else { return false }
+        return plan.canApply || (previewIsRecovery && !plan.entries.isEmpty && plan.issues.isEmpty && plan.validateDigest())
+    }
+    private var catalogSearchTargets: [LibraryRow] {
+        let ids = selection.isEmpty ? includedIDs : selection
+        return rows.filter {
+            ids.contains($0.id) && $0.snapshot.kind != .sidecar && $0.statusKind != .skipped &&
+                isCurrentSnapshot($0.snapshot) && metadata[$0.id] == $0.metadata
+        }
+    }
+    var candidateReviewRows: [LibraryRow] { catalogSearchTargets }
+    var metadataEditorRows: [LibraryRow] {
+        // A single selection opens the editor at that file while keeping included files
+        // available for individual review. Selection never changes rename inclusion.
+        let ids = selection.count > 1 ? selection : includedIDs.union(selection)
+        let eligibleRows = rows.filter {
+            ids.contains($0.id) && $0.snapshot.kind != .sidecar && $0.statusKind != .skipped &&
+                isCurrentSnapshot($0.snapshot) && metadata[$0.id] == $0.metadata
+        }
+        if selection.count == 1, !eligibleRows.contains(where: { selection.contains($0.id) }) { return [] }
+        return eligibleRows
+    }
+
+    func editingRow(for id: UUID) -> LibraryRow? {
+        guard !isBusy, let row = rows.first(where: { $0.id == id }), row.statusKind != .skipped,
+              row.snapshot.kind != .sidecar, isCurrentSnapshot(row.snapshot), metadata[id] == row.metadata else { return nil }
+        return row
+    }
+
+    private func isCurrentSnapshot(_ snapshot: FileSnapshot) -> Bool {
+        indexedFileGeneration == fileGeneration && indexedFiles[snapshot.id] == snapshot
+    }
+
+    var catalogSetupMessages: [String] {
+        let providers = Set(catalogSearchTargets.map { settings.effectiveProvider(for: $0.isMusic ? .music : .movie) })
+        return providers.sorted { $0.rawValue < $1.rawValue }.compactMap { settings.providerSetupMessage(for: $0) }
+    }
+    var canMatch: Bool {
+        !isBrowsingCatalogs && canSearchCatalogs
+    }
+    var canSearchCatalogs: Bool {
+        canInteractWithCatalogs && !settings.isSavingCredentials && !catalogSearchTargets.isEmpty && catalogSetupMessages.isEmpty
+    }
+    var catalogSearchGuidance: String {
+        let count = catalogSearchTargets.count
+        guard count > 0 else {
+            if rows.isEmpty { return String(localized: "Load media files to search a catalog, or enter metadata manually.") }
+            if !selection.isEmpty { return String(localized: "Select a supported movie, TV or music file. Skipped files cannot be searched.") }
+            return String(localized: "Select files to search, or include files to search them together.")
+        }
+        if selection.isEmpty {
+            return String(localized: "Searches \(count) included files, including files hidden by filters. Results still need your review.")
+        }
+        return String(localized: "Searches \(count) selected files. Selection does not change which files are included for renaming.")
+    }
+    var canEditSelectedMetadata: Bool {
+        guard canStartWorkspaceAction, let row = selectedRow, row.statusKind != .skipped else { return false }
+        return isCurrentSnapshot(row.snapshot) && metadata[row.id] == row.metadata
+    }
+    var batchEditGuidance: String? {
+        let ids = selection.isEmpty ? includedIDs : selection
+        let targets = rows.filter { ids.contains($0.id) && $0.snapshot.kind != .sidecar }
+        guard targets.count >= 2 else { return String(localized: "Select two or more files of the same media type to batch edit metadata.") }
+        let kinds = Set(targets.map(Self.batchKind))
+        guard kinds.count == 1 else { return String(localized: "Batch editing needs one media type. Select only movies, only TV episodes, or only music files.") }
+        guard let kind = kinds.first, [.movie, .episode, .music].contains(kind) else {
+            return String(localized: "Enter each file’s media type in Edit Metadata before editing this group together.")
+        }
+        guard batchTargets != nil else { return String(localized: "The selected metadata is updating. Wait for the file list, then try batch editing again.") }
+        return nil
+    }
+    var canBatchEdit: Bool { canStartWorkspaceAction && batchTargets != nil }
+    var canChooseDestination: Bool { canStartWorkspaceAction && scanComplete && folderURL != nil && !includedIDs.isEmpty }
+    var destinationSummary: String { destinationConfiguration?.summary ?? String(localized: "Keep Current Folders") }
+    var destinationIsInPlace: Bool { destinationConfiguration == nil }
+    var destinationFolderURL: URL? { destinationConfiguration?.folderURL }
+    var destinationLayoutLabel: String {
+        guard let configuration = destinationConfiguration else { return String(localized: "Rename in Place") }
+        if configuration.mode == .organizedLibrary {
+            return String(localized: "Organize \(settings.namingPolicy.preset?.displayName ?? "Library") Folders")
+        }
+        return String(localized: configuration.mode.title)
+    }
+    var destinationDetail: String {
+        guard let configuration = destinationConfiguration else {
+            return String(localized: "Files stay in their current folders.")
+        }
+        if configuration.mode == .organizedLibrary {
+            return String(localized: "Confirmed metadata determines the library folders. Missing folders are listed for review before creation.")
+        }
+        return String(localized: "Moves use existing folders. The final review shows every source and destination path.")
+    }
+    func currentPath(for row: LibraryRow) -> String {
+        guard let folderURL else { return row.snapshot.relativePath }
+        return row.snapshot.relativeComponents.reduce(folderURL) { $0.appendingPathComponent($1) }.path
+    }
+    func destinationPath(for row: LibraryRow) -> String? {
+        guard let name = row.proposedName else { return nil }
+        if let configuration = destinationConfiguration {
+            if configuration.mode == .organizedLibrary {
+                guard let preset = settings.namingPolicy.preset, preset == .plex || preset == .jellyfin else { return nil }
+                let selections = row.metadata.map { [row.id: $0] } ?? [:]
+                let organization = Self.organizationPlan(configuration, files: [row.snapshot], metadata: selections,
+                    included: [row.id], preset: preset, directories: configuration.directories)
+                guard organization.issues.isEmpty, let parent = organization.requestedPaths[row.id] else { return nil }
+                return (parent + [name]).reduce(configuration.folderURL) { $0.appendingPathComponent($1) }.path
+            }
+            guard let kind = DestinationMediaKind.from(Self.batchKind(row)), let route = configuration.routes[kind] else { return nil }
+            return (route.parentComponents + [name]).reduce(configuration.folderURL) { $0.appendingPathComponent($1) }.path
+        }
+        guard let folderURL else { return (row.snapshot.parentComponents + [name]).joined(separator: "/") }
+        return (row.snapshot.parentComponents + [name]).reduce(folderURL) { $0.appendingPathComponent($1) }.path
+    }
+    func count(for filter: LibraryFilter) -> Int { counts[filter, default: 0] }
+
+    func resetWorkspaceFilters() {
+        searchText = ""
+        filter = .all
+        mediaFilter = .all
+        inclusionFilter = .all
+    }
+
+    func canInspectReviewIssue(_ issue: ReviewIssueRow) -> Bool {
+        guard !isBusy, previewPlan != nil, !previewIsUndo, !previewIsRecovery, let id = issue.fileID else { return false }
+        return rows.contains { $0.id == id }
+    }
+
+    func inspectReviewIssue(_ issue: ReviewIssueRow) {
+        guard canInspectReviewIssue(issue), let id = issue.fileID else { return }
+        selection = [id]
+        resetWorkspaceFilters()
+        dismissPreview()
+    }
+
+
+    func start() async {
+        guard !started else { return }
+        started = true
+        do {
+            try await access.load()
+            await loadHistory()
+            await settings.loadCredentialPresence()
+            if launchArguments.contains("--ui-testing"), launchArguments.contains("--ui-fixture") {
+                try await createFixture()
+            } else if let grant = access.grants.last(where: { $0.role != .destination }) {
+                rootID = grant.id
+                // Restore access for browsing, never an earlier selected-file inclusion boundary.
+                selectionLimitedToImport = true
+                pendingImportedLeaves = []
+                scan()
+            }
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func chooseFolder() {
+        guard canStartWorkspaceAction else { return }
+        let panel = folderPanel()
+        panel.begin { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.selectFolder(url)
+        }
+    }
+
+    func requestDroppedFolder(_ url: URL) {
+        requestDroppedItems([url])
+    }
+
+    func chooseFiles() {
+        guard canStartWorkspaceAction else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Import Files"
+        panel.message = "Choose supported audio or video files from one folder. You may be asked to grant access to their containing folder."
+        panel.begin { [weak self] response in
+            guard response == .OK else { return }
+            self?.requestDroppedItems(panel.urls)
+        }
+    }
+
+    func requestDroppedItems(_ urls: [URL]) {
+        guard canStartWorkspaceAction else { return }
+        invalidatePreview()
+        let requestGeneration = generation
+        runWork {
+            let imported = try await self.worker.run { try MediaImportValidator.validate(urls) }
+            try Task.checkCancellation()
+            guard self.generation == requestGeneration else { return }
+            if let rootID = self.rootID, self.folderURL?.standardizedFileURL == imported.folderURL,
+               let lease = try? await self.access.acquire(rootID) {
+                defer { lease.close() }
+                try Task.checkCancellation()
+                guard self.generation == requestGeneration else { return }
+                self.selectionLimitedToImport = imported.selectedLeaves != nil
+                self.pendingImportedLeaves = imported.selectedLeaves ?? []
+                try await self.performScan(root: lease.url, rootID: rootID, generation: self.generation,
+                                           selectedLeaves: imported.selectedLeaves, includeAll: imported.selectedLeaves == nil)
+                return
+            }
+            let selected = await self.confirmImportFolder(imported)
+            try Task.checkCancellation()
+            guard self.generation == requestGeneration else { return }
+            guard let selected else { self.statusMessage = "Import cancelled. Existing files were not changed."; return }
+            let selectedFolder = try await self.worker.run { try MediaImportValidator.validate([selected]).folderURL }
+            if imported.selectedLeaves != nil, selectedFolder != imported.folderURL {
+                throw AppModelError.message("Choose the containing folder of the imported media files to grant access.")
+            }
+            try Task.checkCancellation()
+            guard self.generation == requestGeneration else { return }
+            try await self.loadFolder(selected, selectedLeaves: imported.selectedLeaves)
+        }
+    }
+
+    private func confirmImportFolder(_ imported: MediaImportSelection) async -> URL? {
+        let panel = folderPanel()
+        importPanel = panel
+        defer { importPanel = nil }
+        panel.directoryURL = imported.folderURL
+        panel.message = imported.selectedLeaves == nil
+            ? "Confirm this folder to grant access. Scanning is local and read-only."
+            : "Grant access to this containing folder. Only the imported media files and their associated sidecars will be included."
+        // Finder can remain active after a drop; the user-initiated access panel must become key.
+        NSApp.activate()
+        return await panel.begin() == .OK ? panel.url : nil
+    }
+
+    func grantAccess(for item: HistoryItem) {
+        guard canStartWorkspaceAction else { return }
+        invalidatePreview()
+        runWork {
+            let ids = item.requiredRootIDs
+            var expectedIdentities: [UUID: FileIdentity] = [:]
+            for id in ids {
+                expectedIdentities[id] = try Self.requiredHistoryRootIdentity(
+                    recorded: item.rootIdentities[id],
+                    previous: self.access.grants.first { $0.id == id }?.rootIdentity)
+            }
+            for (index, id) in ids.enumerated() {
+                try Task.checkCancellation()
+                let previous = self.access.grants.first { $0.id == id }
+                let panel = self.folderPanel()
+                panel.message = String(localized: "Grant folder \(index + 1) of \(ids.count): \(previous?.displayName ?? id.uuidString). Choose the original folder; its identity will be verified.")
+                self.importPanel = panel
+                let result = await panel.begin()
+                self.importPanel = nil
+                try Task.checkCancellation()
+                guard result == .OK, let url = panel.url else {
+                    self.statusMessage = String(localized: "Access renewal cancelled. Existing grants and history are preserved.")
+                    return
+                }
+                let lease = FolderLease(url: url)
+                defer { lease.close() }
+                let inventory = try await self.coordinator.destinationInventory(root: url, rootID: id, cancellation: self.cancellation)
+                let verifiedIdentity = try Self.validateHistoryRootIdentity(
+                    inventory.rootIdentity, expected: expectedIdentities[id])
+                try Task.checkCancellation()
+                _ = try await self.access.add(url, replacing: id, role: id == item.rootID ? .source : .destination,
+                    verifiedIdentity: verifiedIdentity)
+                try await self.access.validateRootIdentity(verifiedIdentity, for: id)
+            }
+            self.statusMessage = String(localized: "Folder access renewed. Review the history operation to continue.")
+        }
+    }
+
+    static func requiredHistoryRootIdentity(recorded: FileIdentity?, previous: FileIdentity?) throws -> FileIdentity {
+        guard let identity = recorded ?? previous else {
+            throw AppModelError.message(String(localized: "Folder access cannot be renewed because the original folder identity is unavailable. History evidence is preserved; automatic recovery remains blocked."))
+        }
+        return identity
+    }
+
+    static func validateHistoryRootIdentity(_ chosen: FileIdentity, expected: FileIdentity?) throws -> FileIdentity {
+        let identity = try requiredHistoryRootIdentity(recorded: expected, previous: nil)
+        guard identity.matchesObject(chosen, allowDeviceChange: true) else {
+            throw AppModelError.message(String(localized: "This is a different folder. Choose the original folder recorded in History."))
+        }
+        return chosen
+    }
+
+    func scan() {
+        guard canStartWorkspaceAction, let rootID else { return }
+        invalidatePreview()
+        let jobGeneration = generation
+        scanComplete = false
+        statusMessage = "Scanning…"
+        runWork {
+            let lease = try await self.access.acquire(rootID)
+            defer { lease.close() }
+            self.folderURL = lease.url
+            try await self.performScan(root: lease.url, rootID: rootID, generation: jobGeneration)
+        }
+    }
+
+    func setIncluded(_ id: UUID, _ included: Bool) {
+        setIncluded([id], included)
+    }
+
+    func setIncluded(_ ids: Set<UUID>, _ included: Bool) {
+        guard canStartWorkspaceAction else { return }
+        let eligibleIDs = Set(files.lazy.filter { $0.kind != .sidecar }.map(\.id))
+        let targets = ids.intersection(eligibleIDs)
+        guard !targets.isEmpty else { return }
+        let updated = included ? includedIDs.union(targets) : includedIDs.subtracting(targets)
+        guard updated != includedIDs else { return }
+        includedIDs = updated
+        invalidatePreview()
+        rebuildRows()
+    }
+
+    func includeSelection(_ included: Bool) {
+        setIncluded(selection, included)
+    }
+
+    private var batchTargets: [LibraryRow]? {
+        let ids = selection.isEmpty ? includedIDs : selection
+        let targets = rows.filter { ids.contains($0.id) && $0.snapshot.kind != .sidecar }
+        guard targets.count >= 2, targets.allSatisfy({ isCurrentSnapshot($0.snapshot) && metadata[$0.id] == $0.metadata }),
+              let kind = targets.first.map(Self.batchKind), [.movie, .episode, .music].contains(kind),
+              targets.allSatisfy({ Self.batchKind($0) == kind }) else { return nil }
+        return targets
+    }
+
+    private static func batchKind(_ row: LibraryRow) -> MediaKind {
+        if row.isMusic { return .music }
+        let kind = row.metadata?.kind ?? row.parsed.kind
+        return kind == .series ? .episode : kind
+    }
+
+    func prepareBatchMetadata() {
+        guard canBatchEdit, let targets = batchTargets else { return }
+        invalidatePreview()
+        batchGeneration = generation
+        let targetIDs = Set(targets.map(\.id))
+        batchRevisions = metadataRevisions.filter { targetIDs.contains($0.key) }
+        batchMetadata = BatchMetadataModel(rows: targets, kind: Self.batchKind(targets[0]),
+            language: settings.language, order: settings.episodeOrder)
+    }
+
+    func dismissBatchMetadata() {
+        batchMetadata?.cancel()
+        batchMetadata = nil
+        batchGeneration = nil
+        batchRevisions = [:]
+    }
+
+    func confirmBatchMetadata() -> String? {
+        guard !isBusy, let editor = batchMetadata, editor.canConfirm, let review = editor.review else {
+            return String(localized: "Review every file and resolve the batch issues before saving.")
+        }
+        let originalIDs = Set(editor.originalRows.map(\.id))
+        guard batchGeneration == generation, let targets = batchTargets, Set(targets.map(\.id)) == originalIDs,
+              editor.originalRows.allSatisfy({ source in
+                  files.contains(source.snapshot) && metadata[source.id] == source.metadata &&
+                      metadataRevisions[source.id] == batchRevisions[source.id]
+              }) else {
+            return String(localized: "The files, selection, metadata or settings changed. Cancel and reopen Batch Edit Metadata.")
+        }
+        do {
+            let confirmed = try review.confirmedSelections(userReviewed: editor.userReviewed)
+            guard Set(confirmed.keys) == originalIDs else { throw AppModelError.message("The batch no longer contains every selected file.") }
+            for (id, value) in confirmed {
+                metadata[id] = value
+                if case .manual = value.provenance { providerURLs[id] = nil }
+                metadataRevisions[id] = UUID()
+                candidates[id] = nil
+                candidateSearchErrors[id] = nil
+                rowErrors[id] = nil
+            }
+            dismissBatchMetadata()
+            invalidatePreview()
+            rebuildRows()
+            statusMessage = String(localized: "Saved metadata for \(confirmed.count) files. Review Changes before renaming.")
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    /// Returns an inline validation message without changing the sheet or metadata on failure.
+    func confirmManual(_ source: LibraryRow, draft: ManualMetadataDraft) -> String? {
+        guard !isBusy else { return "Wait for the current operation to finish, then save your metadata." }
+        guard let current = rows.first(where: { $0.id == source.id }),
+              current.snapshot == source.snapshot, metadata[source.id] == source.metadata else {
+            return "This file or its metadata changed while editing. Cancel and reopen Edit Metadata."
+        }
+        guard (source.snapshot.kind == .audio && draft.kind == .music) ||
+              (source.snapshot.kind == .video && [.movie, .episode].contains(draft.kind)) else {
+            return "Choose metadata that matches this file's media type."
+        }
+        do {
+            let selection = try draft.selection(previous: metadata[source.id], language: settings.language,
+                                                order: settings.episodeOrder)
+            metadata[source.id] = selection
+            if case .manual = selection.provenance { providerURLs[source.id] = nil }
+            metadataRevisions[source.id] = UUID()
+            candidates[source.id] = nil
+            candidateSearchErrors[source.id] = nil
+            rowErrors[source.id] = nil
+            invalidatePreview()
+            rebuildRows()
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    func candidateRows(for id: UUID, kind: MediaKind? = nil) -> [CandidateRow] {
+        (candidates[id] ?? []).filter { kind == nil || $0.identity.kind == kind }
+            .map { CandidateRow($0, id: Self.candidateID($0)) }
+    }
+
+    func candidateSearchError(for id: UUID) -> String? { candidateSearchErrors[id] }
+    func candidateSearchCompleted(for id: UUID) -> Bool { candidates[id] != nil }
+
+    func resetToProvider(_ rowID: UUID) {
+        guard canStartWorkspaceAction, let original = originalProviderMetadata[rowID] else { return }
+        if original.anime != nil { prepareAnimeMapping(rowID); return }
+        metadata[rowID] = original
+        metadataRevisions[rowID] = UUID()
+        candidates[rowID] = nil
+        candidateSearchErrors[rowID] = nil
+        rowErrors[rowID] = nil
+        invalidatePreview()
+        rebuildRows()
+    }
+
+    func matchSelection() {
+        guard canMatch else { return }
+        let targets = Set(catalogSearchTargets.map(\.id))
+        searchRows(targets, queryOverride: nil)
+    }
+
+    func searchCandidates(for id: UUID, query: String, kindOverride: MediaKind? = nil,
+                          artist: String? = nil, album: String? = nil, year: String? = nil) {
+        searchRows([id], queryOverride: query, kindOverride: kindOverride,
+                   artistOverride: artist, albumOverride: album, yearOverride: year)
+    }
+
+    func clearCandidateSearch(for id: UUID) {
+        guard !isApplying else { return }
+        if isBusy { cancelWork() }
+        invalidatePreview()
+        candidates[id] = nil
+        candidateSearchErrors[id] = nil
+        rowErrors[id] = nil
+        rebuildRows()
+    }
+
+    func chooseCandidate(_ candidateID: String, for rowID: UUID, sourceEpisodeNumbers: [Int]? = nil,
+                         onResolved: (() -> Void)? = nil) {
+        guard !isBusy, let candidate = candidates[rowID]?.first(where: { Self.candidateID($0) == candidateID }),
+              let row = editingRow(for: rowID) else { return }
+        invalidatePreview()
+        let jobGeneration = generation
+        let revision = metadataRevisions[rowID]
+        let language = settings.language
+        let order = settings.episodeOrder
+        runWork {
+            let provider = try await self.settings.provider(candidate.identity.provider)
+            let isAnime = candidate.identity.provider == .jikan
+            let resolved = try await provider.resolve(candidate, season: isAnime ? nil : row.season,
+                episodeNumbers: isAnime ? (sourceEpisodeNumbers ?? []) : (row.metadata?.episodes.map(\.number) ?? row.parsed.episodes),
+                language: language, order: isAnime ? .absolute : order)
+            try Task.checkCancellation()
+            guard self.generation == jobGeneration, self.metadataRevisions[rowID] == revision else { return }
+            if isAnime, resolved.kind == .episode {
+                self.installAnimeMapping(resolved, source: row)
+                self.statusMessage = String(localized: "Review the anime source episodes and explicitly map the destination season and episode numbers.")
+                onResolved?()
+                return
+            }
+            var overrides = resolved.overrides
+            if resolved.kind == .movie, let previous = row.metadata, previous.kind == .movie {
+                let wasManual: Bool
+                if case .manual = previous.provenance { wasManual = true } else { wasManual = false }
+                if resolved.edition == nil, wasManual || previous.overrides["edition"] != nil {
+                    overrides["edition"] = previous.edition ?? ""
+                }
+                if resolved.part == nil, wasManual || previous.overrides["part"] != nil {
+                    overrides["part"] = previous.part.map(String.init) ?? ""
+                }
+            }
+            self.metadata[rowID] = MetadataSelection(kind: resolved.kind, title: resolved.title, year: resolved.year,
+                season: resolved.season, episodes: resolved.episodes,
+                edition: resolved.edition ?? (row.metadata == nil ? row.parsed.edition : row.metadata?.edition),
+                part: resolved.part ?? (row.metadata == nil ? row.parsed.part : row.metadata?.part), language: resolved.language, order: resolved.order,
+                provenance: resolved.provenance, confirmed: true, overrides: overrides,
+                actualTitleLanguage: resolved.actualTitleLanguage, catalogURL: resolved.catalogURL, music: resolved.music,
+                anime: resolved.anime)
+            self.metadataRevisions[rowID] = UUID()
+            self.originalProviderMetadata[rowID] = self.metadata[rowID]
+            self.providerURLs[rowID] = candidate.catalogURL
+            self.rowErrors[rowID] = nil
+            self.rebuildRows()
+            self.statusMessage = String(localized: "Metadata selected. Choose Review Changes to inspect filenames and paths before renaming.")
+            await self.presentationTask?.value
+            try Task.checkCancellation()
+            guard self.generation == jobGeneration, self.metadataRevisions[rowID] != revision,
+                  self.rows.first(where: { $0.id == rowID })?.metadata == self.metadata[rowID] else { return }
+            onResolved?()
+        }
+    }
+
+    func requestManualEdit() {
+        guard canEditSelectedMetadata, let row = selectedRow else { return }
+        requestedManualEditRowID = row.id
+    }
+
+    func clearRequestedManualEdit() {
+        requestedManualEditRowID = nil
+    }
+
+    func prepareAnimeMapping(_ rowID: UUID) {
+        guard canStartWorkspaceAction, let row = rows.first(where: { $0.id == rowID }),
+              let original = originalProviderMetadata[rowID] ?? metadata[rowID], original.anime != nil else { return }
+        invalidatePreview()
+        installAnimeMapping(original, source: row, currentTarget: metadata[rowID])
+    }
+
+    private func installAnimeMapping(_ resolved: MetadataSelection, source: LibraryRow, currentTarget: MetadataSelection? = nil) {
+        animeMappingGeneration = generation
+        animeMappingRevision = metadataRevisions[source.id]
+        animeMappingSource = source
+        animeMapping = AnimeMappingModel(rowID: source.id, currentName: source.currentName, selection: resolved, currentTarget: currentTarget)
+    }
+
+    func dismissAnimeMapping() {
+        animeMapping?.cancel()
+        animeMapping = nil
+        animeMappingGeneration = nil
+        animeMappingRevision = nil
+        animeMappingSource = nil
+    }
+
+    func confirmAnimeMapping() -> String? {
+        guard !isBusy, let editor = animeMapping, let source = animeMappingSource else {
+            return String(localized: "Wait for the catalog lookup, then review the anime mapping.")
+        }
+        guard generation == animeMappingGeneration, metadataRevisions[source.id] == animeMappingRevision,
+              files.contains(source.snapshot), metadata[source.id] == source.metadata else {
+            return String(localized: "The file, metadata or settings changed. Cancel and choose the anime match again.")
+        }
+        do {
+            let mapped = try editor.validatedSelection()
+            let original = editor.originalSelection
+            guard mapped.hasConfirmedAnimeSeasonMapping, mapped.provenance == original.provenance,
+                  mapped.catalogURL == original.catalogURL, mapped.language == original.language,
+                  mapped.anime?.sourceEpisodeNumbers == original.anime?.sourceEpisodeNumbers,
+                  mapped.anime?.episodeFacts == original.anime?.episodeFacts else {
+                throw AppModelError.message(String(localized: "The anime catalog identity or source episodes changed. Choose the match again."))
+            }
+            metadata[source.id] = mapped
+            originalProviderMetadata[source.id] = original
+            metadataRevisions[source.id] = UUID()
+            providerURLs[source.id] = original.catalogURL
+            candidates[source.id] = nil
+            candidateSearchErrors[source.id] = nil
+            rowErrors[source.id] = nil
+            dismissAnimeMapping()
+            invalidatePreview()
+            rebuildRows()
+            statusMessage = String(localized: "Anime mapping confirmed. Review the exact destination names and folders before applying.")
+            return nil
+        } catch { return error.localizedDescription }
+    }
+
+    func prepareNamePreview() {
+        guard canPreviewNames, let rootID else { return }
+        invalidatePreview()
+        let requestGeneration = generation
+        let files = files, metadata = metadata, included = includedIDs, identity = rootIdentity
+        let policy = settings.namingPolicy, profileName = settings.namingProfile.displayName, name = folderName
+        let destination = destinationConfiguration
+        runWork {
+            let leases = try await self.access.acquireMany(Set([rootID] + (destination.map { [$0.root.id] } ?? [])))
+            defer { leases.close() }
+            let context = try await self.destinationContext(destination, files: files, metadata: metadata,
+                included: included, roots: leases.urls, preset: policy.preset, allowFilenameHints: true)
+            try Task.checkCancellation()
+            guard self.generation == requestGeneration else { return }
+            self.namePreview = NamePreviewModel(folderName: name, files: files, selections: metadata,
+                includedIDs: included, currentPolicy: policy, currentProfileName: profileName,
+                rootIdentity: identity, destinations: context.destinations, additionalRoots: context.additionalRoots,
+                destinationOccupants: context.occupants, plannedDirectories: context.plannedDirectories, rootURLs: leases.urls)
+        }
+    }
+
+    func dismissNamePreview() {
+        namePreview?.cancel()
+        namePreview = nil
+    }
+
+    func prepareDestination() {
+        guard canChooseDestination else { return }
+        let kinds = Set(rows.filter { includedIDs.contains($0.id) && $0.snapshot.kind != .sidecar }
+            .compactMap { DestinationMediaKind.from(Self.batchKind($0)) })
+        guard !kinds.isEmpty else {
+            errorMessage = String(localized: "Include media files and identify their media types before choosing a destination.")
+            return
+        }
+        invalidatePreview()
+        destinationEditor = DestinationModel(requiredKinds: DestinationMediaKind.allCases.filter(kinds.contains),
+                                            namingPreset: settings.namingPolicy.preset ?? .standard)
+    }
+
+    func chooseDestinationFolder() {
+        guard !isBusy, let editor = destinationEditor else { return }
+        let panel = folderPanel()
+        panel.message = String(localized: "Choose the destination or library root. Its layout will be detected and reviewed. Only the source's local APFS volume can receive files.")
+        panel.prompt = String(localized: "Choose Destination")
+        panel.begin { [weak self, weak editor] response in
+            guard response == .OK, let url = panel.url, let self, let editor,
+                  self.destinationEditor === editor, !editor.isClosed, !self.isBusy else { return }
+            let request = editor.beginLoading()
+            let requestGeneration = self.generation
+            self.runWork {
+                do {
+                    let grant = try await self.access.add(url, role: .destination)
+                    let lease = try await self.access.acquire(grant.id)
+                    defer { lease.close() }
+                    let inventory = try await self.coordinator.destinationInventory(root: lease.url, rootID: grant.id, cancellation: self.cancellation)
+                    try Task.checkCancellation()
+                    guard self.generation == requestGeneration, self.destinationEditor === editor else { return }
+                    try await self.access.validateRootIdentity(inventory.rootIdentity, for: grant.id)
+                    try Task.checkCancellation()
+                    guard self.generation == requestGeneration, self.destinationEditor === editor else { return }
+                    if let source = self.rootIdentity, source.volumeUUID != inventory.rootIdentity.volumeUUID || source.device != inventory.rootIdentity.device {
+                        throw AppModelError.message(String(localized: "Choose a destination on the same local APFS volume as the source. Cross-volume transfers are not supported."))
+                    }
+                    editor.install(inventory, folderURL: lease.url, request: request)
+                } catch {
+                    editor.fail(error is CancellationError ? String(localized: "Destination check cancelled. Choose the folder again.") : error.localizedDescription,
+                                request: request)
+                }
+            }
+        }
+    }
+
+    func dismissDestination() {
+        destinationEditor?.cancel()
+        destinationEditor = nil
+    }
+
+    func confirmDestination() -> String? {
+        guard !isBusy, let configuration = destinationEditor?.configuration() else {
+            return String(localized: "Choose and check an existing destination for each included media type.")
+        }
+        destinationConfiguration = configuration
+        dismissDestination()
+        invalidatePreview()
+        rebuildRows()
+        statusMessage = String(localized: "Destination saved for this workspace. Review Changes before moving any files.")
+        return nil
+    }
+
+    func useOriginalFolders() {
+        let choosingDestination = destinationEditor != nil && !isBusy && !isEditingFileMetadata &&
+            batchMetadata == nil && namePreview == nil && animeMapping == nil && previewPlan == nil
+        guard canStartWorkspaceAction || choosingDestination else { return }
+        destinationConfiguration = nil
+        dismissDestination()
+        invalidatePreview()
+        rebuildRows()
+        statusMessage = String(localized: "Renamed files will stay in their current folders.")
+    }
+
+    func preparePreview() {
+        guard canPreview, let rootID else { return }
+        invalidatePreview()
+        let jobGeneration = generation
+        let files = files, metadata = metadata, included = includedIDs, policy = settings.namingPolicy, identity = rootIdentity
+        let destination = destinationConfiguration
+        runWork {
+            let roots = Set([rootID] + (destination.map { [$0.root.id] } ?? []))
+            let leases = try await self.access.acquireMany(roots)
+            defer { leases.close() }
+            let context = try await self.destinationContext(destination, files: files, metadata: metadata,
+                included: included, roots: leases.urls, preset: policy.preset, allowFilenameHints: false)
+            try Task.checkCancellation()
+            guard self.generation == jobGeneration else { return }
+            let rootDirectoryNames = leases.urls.mapValues(\.lastPathComponent)
+            let plan = try await self.worker.run {
+                RenamePlanner.plan(rootID: rootID, rootIdentity: identity, generation: jobGeneration, files: files,
+                    selections: metadata, selectedIDs: included, policy: policy,
+                    destinations: context.destinations, additionalRoots: context.additionalRoots,
+                    destinationOccupants: context.occupants, plannedDirectories: context.plannedDirectories,
+                    rootDirectoryNames: rootDirectoryNames)
+            }
+            let issues = try await self.coordinator.preflight(roots: leases.urls, plan: plan)
+            try Task.checkCancellation()
+            guard self.generation == jobGeneration else { return }
+            self.installPreview(plan, additionalIssues: issues, title: "Review Changes", isUndo: false, rootURLs: leases.urls)
+        }
+    }
+
+    private struct DestinationContext: Sendable {
+        let destinations: [UUID: RenameDestination]
+        let additionalRoots: [RenameRoot]
+        let occupants: [DestinationOccupant]
+        let plannedDirectories: [PlannedDirectory]
+    }
+
+    private func destinationContext(_ configuration: DestinationConfiguration?, files: [FileSnapshot],
+                                    metadata: [UUID: MetadataSelection], included: Set<UUID>, roots: [UUID: URL],
+                                    preset: NamingPreset?, allowFilenameHints: Bool) async throws -> DestinationContext {
+        guard let configuration else {
+            return DestinationContext(destinations: [:], additionalRoots: [], occupants: [], plannedDirectories: [])
+        }
+        guard let url = roots[configuration.root.id] else { throw FolderAccessError.missingGrant }
+        let inventory = try await coordinator.destinationInventory(root: url, rootID: configuration.root.id, cancellation: cancellation)
+        try Task.checkCancellation()
+        guard configuration.root.identity.matchesObject(inventory.rootIdentity, allowDeviceChange: true) else {
+            throw AppModelError.message(String(localized: "The destination folder changed. Choose it again before reviewing changes."))
+        }
+        if let issue = inventory.applyEligibility { throw AppModelError.message(issue) }
+        try await access.validateRootIdentity(inventory.rootIdentity, for: configuration.root.id)
+        try Task.checkCancellation()
+        if configuration.mode == .organizedLibrary {
+            guard let preset, preset == .plex || preset == .jellyfin else {
+                throw AppModelError.message(String(localized: "Organized library folders need a Plex or Jellyfin naming profile, including a compatible Custom base. Choose a profile or change the destination layout."))
+            }
+            for route in configuration.routes.values {
+                guard let current = inventory.directories.first(where: { $0.destination.parentComponents == route.parentComponents }),
+                      let expected = route.parentIdentity, let actual = current.destination.parentIdentity,
+                      expected.matchesObject(actual, allowDeviceChange: true) else {
+                    throw AppModelError.message(String(localized: "A selected category folder changed. Choose the destination again."))
+                }
+            }
+            var organization = try await worker.run {
+                Self.organizationPlan(configuration, files: files, metadata: metadata,
+                    included: included, preset: preset, directories: inventory.directories)
+            }
+            guard organization.issues.isEmpty else {
+                throw AppModelError.message(organization.issues.map(\.message).joined(separator: "\n"))
+            }
+            var knownDirectories = inventory.directories
+            let maximumDepth = organization.requestedPaths.values.map(\.count).max() ?? 0
+            if maximumDepth > 0 {
+                for depth in 1...maximumDepth {
+                    let prefixes = Set(organization.requestedPaths.values.filter { $0.count >= depth }.map { Array($0.prefix(depth)) })
+                    if prefixes.isEmpty { continue }
+                    let discovered = try await coordinator.resolveDestinations(root: url, rootID: configuration.root.id,
+                        requestedPaths: Array(prefixes), cancellation: cancellation)
+                    try Task.checkCancellation()
+                    guard configuration.root.identity.matchesObject(discovered.rootIdentity, allowDeviceChange: true) else {
+                        throw AppModelError.message(String(localized: "The destination changed while resolving its folders. Choose it again."))
+                    }
+                    let updatedIDs = Set(discovered.directories.map(\.id))
+                    knownDirectories.removeAll { updatedIDs.contains($0.id) }
+                    knownDirectories += discovered.directories
+                    let directorySnapshot = knownDirectories
+                    organization = try await worker.run {
+                        Self.organizationPlan(configuration, files: files, metadata: metadata,
+                            included: included, preset: preset, directories: directorySnapshot)
+                    }
+                    guard organization.issues.isEmpty else {
+                        throw AppModelError.message(organization.issues.map(\.message).joined(separator: "\n"))
+                    }
+                }
+            }
+            let resolved = try await coordinator.resolveDestinations(root: url, rootID: configuration.root.id,
+                requestedPaths: Array(Set(organization.requestedPaths.values)), cancellation: cancellation)
+            try Task.checkCancellation()
+            guard configuration.root.identity.matchesObject(resolved.rootIdentity, allowDeviceChange: true) else {
+                throw AppModelError.message(String(localized: "The destination changed while resolving its folders. Choose it again."))
+            }
+            if let issue = resolved.applyEligibility { throw AppModelError.message(issue) }
+            var destinations: [UUID: RenameDestination] = [:]
+            var usedDirectories: [String: DestinationDirectory] = [:]
+            for (id, path) in organization.requestedPaths {
+                guard let target = resolved.directories.first(where: { $0.destination.parentComponents == path }) else {
+                    throw AppModelError.message(String(localized: "A destination folder could not be resolved safely. Choose the destination again."))
+                }
+                destinations[id] = target.destination
+                usedDirectories[target.id] = target
+            }
+            let occupants = usedDirectories.values.flatMap { directory in
+                directory.occupantNames.map { DestinationOccupant(destination: directory.destination, leafName: $0) }
+            }
+            return DestinationContext(destinations: destinations,
+                additionalRoots: [RenameRoot(id: resolved.rootID, identity: resolved.rootIdentity)], occupants: occupants,
+                plannedDirectories: resolved.plannedDirectories)
+        }
+        var destinations: [UUID: RenameDestination] = [:]
+        var usedDirectories: [String: DestinationDirectory] = [:]
+        for file in files where included.contains(file.id) && file.kind != .sidecar {
+            let parsedKind = allowFilenameHints ? (file.kind == .audio ? MediaKind.music : FilenameParser.parse(file.leafName).kind) : .unknown
+            guard let kind = DestinationMediaKind.from(metadata[file.id]?.kind ?? parsedKind),
+                  let route = configuration.routes[kind] else {
+                throw AppModelError.message(String(localized: "Every included file needs an identified media type and a destination for that type. Edit metadata or choose the destination again."))
+            }
+            guard let current = inventory.directories.first(where: { $0.destination.parentComponents == route.parentComponents }),
+                  let previousIdentity = route.parentIdentity, let currentIdentity = current.destination.parentIdentity,
+                  previousIdentity.matchesObject(currentIdentity, allowDeviceChange: true) else {
+                throw AppModelError.message(String(localized: "An existing destination folder changed or is unavailable. Choose the destination again."))
+            }
+            destinations[file.id] = current.destination
+            usedDirectories[current.id] = current
+        }
+        let occupants = usedDirectories.values.flatMap { directory in
+            directory.occupantNames.map { DestinationOccupant(destination: directory.destination, leafName: $0) }
+        }
+        return DestinationContext(destinations: destinations,
+            additionalRoots: [RenameRoot(id: inventory.rootID, identity: inventory.rootIdentity)], occupants: occupants,
+            plannedDirectories: [])
+    }
+
+    private nonisolated static func organizationPlan(_ configuration: DestinationConfiguration, files: [FileSnapshot],
+        metadata: [UUID: MetadataSelection], included: Set<UUID>, preset: NamingPreset,
+        directories: [DestinationDirectory]) -> LibraryOrganizationPlan {
+        LibraryOrganization.plan(files: files, selections: metadata, selectedIDs: included, preset: preset,
+            root: configuration.root, rootPathComponents: configuration.folderURL.pathComponents,
+            directories: directories.map { LibraryDirectorySnapshot(destination: $0.destination, occupantNames: $0.occupantNames) },
+            categoryDirectories: Dictionary(uniqueKeysWithValues: configuration.routes.map { ($0.key.mediaKind, $0.value) }))
+    }
+
+    func dismissPreview() {
+        guard !isApplying else { return }
+        previewPlan = nil
+        previewRows = []
+        previewPlannedDirectoryPaths = []
+        previewIssues = []
+        previewIssueDetails = []
+        previewRootPaths = [:]
+    }
+
+    func applyPreview() {
+        guard canApplyPreview, let plan = previewPlan else { return }
+        let reviewedRootPaths = previewRootPaths
+        isApplying = true
+        settings.isLocked = true
+        statusMessage = "Renaming reviewed files…"
+        previewPlan = nil
+        runWork {
+            defer { self.isApplying = false; self.settings.isLocked = false }
+            let leases = try await self.access.acquireMany(Set([plan.rootID] + (plan.additionalRoots ?? []).map(\.id)))
+            defer { leases.close() }
+            guard let root = leases.urls[plan.rootID] else { throw FolderAccessError.missingGrant }
+            let requiredRoots = Set([plan.rootID] + (plan.additionalRoots ?? []).map(\.id))
+            guard Self.reviewedRootPathsMatch(reviewedRootPaths, current: leases.urls, requiredIDs: requiredRoots) else {
+                throw AppModelError.message(String(localized: "A reviewed source or destination folder changed location. Reopen Review Changes to inspect its current full paths before applying. No files were changed."))
+            }
+            #if DEBUG
+            self.fixtureInterruptionGate?.arm(forSyntheticFixture: plan.rootID == self.fixtureRootID)
+            #endif
+            let report: ExecutionReport
+            do {
+                report = try await self.coordinator.execute(roots: leases.urls, plan: plan, cancellation: self.cancellation)
+            } catch FileSystemError.cancelled {
+                self.statusMessage = String(localized: "Stopped before renaming. No files were changed. Existing reviewed metadata is preserved.")
+                return
+            }
+            self.statusMessage = Self.executionStatus(report)
+            self.errorMessage = report.message
+            await self.loadHistory()
+            self.rootID = plan.rootID
+            self.folderURL = root
+            self.generation = UUID()
+            self.cancellation = FileOperationCancellation()
+            await self.refreshAfterExecution(report) {
+                try await self.performScan(root: root, rootID: plan.rootID, generation: self.generation)
+            }
+        }
+    }
+
+    private static func executionStatus(_ report: ExecutionReport) -> String {
+        let completed = report.entries.filter { $0.outcome == .completed }.count
+        return report.isComplete
+            ? String(localized: "Completed \(completed) file changes. Review History for details or Undo.")
+            : String(localized: "Stopped after \(completed) file changes. Review History for recovery.")
+    }
+
+    // Refresh can fail after durable file changes. Keep their recorded outcome
+    // separate from the new inventory's readiness; neither changes rename authority.
+    private func refreshAfterExecution(_ report: ExecutionReport,
+                                       refresh: @MainActor () async throws -> Void) async {
+        let outcome = Self.executionStatus(report)
+        var warnings = [report.message, errorMessage].compactMap { $0 }
+        if warnings.count == 2, warnings[0] == warnings[1] { warnings.removeLast() }
+        errorMessage = warnings.isEmpty ? nil : warnings.joined(separator: "\n\n")
+        statusMessage = outcome
+        scanComplete = false
+        do {
+            try await refresh()
+            let refreshDetails = statusMessage == outcome ? "" : statusMessage
+            statusMessage = outcome
+            if !scanComplete {
+                statusMessage += " " + String(localized: "Library refresh is incomplete. Rescan before reviewing more changes.")
+            }
+            if !refreshDetails.isEmpty { statusMessage += " " + refreshDetails }
+        } catch is CancellationError {
+            scanComplete = false
+            statusMessage = outcome + " " + String(localized: "Library refresh was cancelled. Rescan before reviewing more changes.")
+        } catch FileSystemError.cancelled {
+            scanComplete = false
+            statusMessage = outcome + " " + String(localized: "Library refresh was cancelled. Rescan before reviewing more changes.")
+        } catch {
+            scanComplete = false
+            statusMessage = outcome + " " + String(localized: "Library refresh failed. Rescan before reviewing more changes.")
+            let refreshWarning = String(localized: "The file operation is recorded in History. Library refresh failed: \(error.localizedDescription)")
+            warnings.append(refreshWarning)
+            errorMessage = warnings.joined(separator: "\n\n")
+        }
+    }
+
+    private nonisolated static func reviewedRootPathsMatch(_ reviewed: [UUID: String], current: [UUID: URL],
+                                                          requiredIDs: Set<UUID>) -> Bool {
+        requiredIDs.allSatisfy { id in
+            guard let expected = reviewed[id], let actual = current[id]?.path else { return false }
+            return expected.utf8.elementsEqual(actual.utf8)
+        }
+    }
+
+    func prepareUndo(_ item: HistoryItem) { prepareHistory(item, recovery: nil) }
+    func prepareRecovery(_ item: HistoryItem, restoreOriginalNames: Bool = false) {
+        prepareHistory(item, recovery: restoreOriginalNames ? .restoreOriginalNames : .continueRenaming)
+    }
+
+    func refreshHistory() {
+        guard canStartWorkspaceAction else { return }
+        runWork { await self.loadHistory() }
+    }
+
+    func cancelWork() {
+        cancellation.cancel()
+        importPanel?.cancel(nil)
+        if isApplying { statusMessage = "Stopping after the current file group is safe…" }
+        else {
+            workTask?.cancel()
+            statusMessage = "Cancelling…"
+        }
+    }
+
+    func waitForSafeTermination() async {
+        cancelWork()
+        await workTask?.value
+    }
+
+    private func folderPanel() -> NSOpenPanel {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+        panel.prompt = "Choose Folder"
+        panel.message = "Choose a folder of movies, TV episodes, or music. Scanning is local and does not change files."
+        return panel
+    }
+
+    private func selectFolder(_ url: URL) {
+        guard canStartWorkspaceAction else { return }
+        invalidatePreview()
+        runWork { try await self.loadFolder(url) }
+    }
+
+    private func loadFolder(_ url: URL, selectedLeaves: Set<String>? = nil) async throws {
+        let grant = try await access.add(url)
+        rootID = grant.id
+        folderURL = url
+        destinationConfiguration = nil
+        selectionLimitedToImport = selectedLeaves != nil
+        pendingImportedLeaves = selectedLeaves ?? []
+        files = []; metadata = [:]; originalProviderMetadata = [:]; metadataRevisions = [:]
+        includedIDs = []; candidates = [:]; candidateSearchErrors = [:]; selection = []; providerURLs = [:]; rowErrors = [:]
+        let lease = try await access.acquire(grant.id)
+        defer { lease.close() }
+        try await performScan(root: lease.url, rootID: grant.id, generation: generation, selectedLeaves: selectedLeaves)
+    }
+
+    private func performScan(root: URL, rootID: UUID, generation jobGeneration: UUID,
+                             selectedLeaves: Set<String>? = nil, includeAll: Bool = false) async throws {
+        scanComplete = false
+        if selectedLeaves != nil { includedIDs = [] }
+        let recursive = settings.includeSubfolders
+        let scanID = UUID()
+        activeScan = scanID
+        defer { activeScan = nil }
+        let previousIDs = Dictionary(files.map { (Self.identityKey($0), $0.id) }, uniquingKeysWith: { first, _ in first })
+        let oldIncluded: Set<UUID> = includeAll ? [] : includedIDs
+        let oldIDs: Set<UUID> = includeAll ? [] : Set(files.map(\.id))
+        let includeNewFiles = !selectionLimitedToImport
+        let pendingLeaves = pendingImportedLeaves
+        files = []
+        includedIDs = oldIncluded
+        let result = try await coordinator.scan(root: root, request: ScanRequest(rootID: rootID, recursive: recursive), cancellation: cancellation) { [weak self] progress in
+            Task { @MainActor in
+                guard let self, self.generation == jobGeneration, self.activeScan == scanID else { return }
+                let batch = progress.files.map { Self.preserveIdentity($0, previousIDs: previousIDs) }
+                self.files.append(contentsOf: batch)
+                if let selectedLeaves {
+                    self.includedIDs.formUnion(batch.filter { $0.kind != .sidecar && $0.parentComponents.isEmpty && selectedLeaves.contains($0.leafName) }.map(\.id))
+                } else {
+                    self.includedIDs.formUnion(batch.filter {
+                        $0.kind != .sidecar && ((includeNewFiles && !oldIDs.contains($0.id)) ||
+                            ($0.parentComponents.isEmpty && pendingLeaves.contains($0.leafName)))
+                    }.map(\.id))
+                }
+                self.pendingImportedLeaves.subtract(batch.filter {
+                    $0.kind != .sidecar && $0.parentComponents.isEmpty
+                }.map(\.leafName))
+                self.statusMessage = "Scanning… \(self.files.count) supported files found"
+                self.rebuildRows()
+            }
+        }
+        guard generation == jobGeneration else { return }
+        activeScan = nil
+        try await access.validateRootIdentity(result.rootIdentity, for: rootID)
+        try Task.checkCancellation()
+        guard generation == jobGeneration else { return }
+        rootIdentity = result.rootIdentity
+        files = result.files.map { Self.preserveIdentity($0, previousIDs: previousIDs) }
+        let currentIDs = Set(files.map(\.id))
+        pendingImportedLeaves = pendingLeaves.subtracting(files.filter {
+            $0.kind != .sidecar && $0.parentComponents.isEmpty
+        }.map(\.leafName))
+        if let selectedLeaves {
+            includedIDs = Set(files.filter { $0.kind != .sidecar && $0.parentComponents.isEmpty && selectedLeaves.contains($0.leafName) }.map(\.id))
+            if result.isComplete, includedIDs.count != selectedLeaves.count {
+                includedIDs = []
+                rebuildRows()
+                throw AppModelError.message("Some imported files changed or are unavailable. Import the files again before reviewing changes.")
+            }
+        } else {
+            includedIDs = oldIncluded.intersection(currentIDs).union(files.filter {
+                $0.kind != .sidecar && ((includeNewFiles && !oldIDs.contains($0.id)) ||
+                    ($0.parentComponents.isEmpty && pendingLeaves.contains($0.leafName)))
+            }.map(\.id))
+        }
+        selection.formIntersection(currentIDs)
+        if result.isComplete, !pendingImportedLeaves.isEmpty {
+            rebuildRows()
+            throw AppModelError.message("Some imported files changed or are unavailable. Import the files again before reviewing changes.")
+        }
+        scanComplete = result.isComplete
+        scannedRecursively = recursive
+        rowErrors = [:]
+        rebuildRows()
+        statusMessage = result.isComplete ? "\(files.count) supported files · \(result.skippedCount) skipped" : "Scan incomplete. \(files.count) files found; rescan before applying."
+        if selectionLimitedToImport, includedIDs.isEmpty, pendingLeaves.isEmpty {
+            statusMessage += " · " + String(localized: "No files are included. Select files and choose Library → Include Selected Files to start a reviewed operation.")
+        }
+        if let reason = result.applyEligibility { statusMessage += " · Preview only: \(reason)" }
+        if !result.issues.isEmpty { statusMessage += " · " + result.issues.prefix(3).joined(separator: " ") }
+    }
+
+    private func searchRows(_ ids: Set<UUID>, queryOverride: String?, kindOverride: MediaKind? = nil,
+                            artistOverride: String? = nil, albumOverride: String? = nil, yearOverride: String? = nil) {
+        guard !isBusy, !rows.isEmpty, !settings.isSavingCredentials else { return }
+        let targets = rows.filter {
+            ids.contains($0.id) && $0.snapshot.kind != .sidecar && $0.statusKind != .skipped &&
+                isCurrentSnapshot($0.snapshot) && metadata[$0.id] == $0.metadata
+        }
+        guard !targets.isEmpty else { return }
+        invalidatePreview()
+        let jobGeneration = generation
+        let videoProviderID = settings.providerID
+        let musicProviderID = settings.musicProviderID
+        let language = settings.language
+        for row in targets {
+            candidates[row.id] = nil
+            candidateSearchErrors[row.id] = nil
+            rowErrors[row.id] = nil
+        }
+        rebuildRows()
+        runWork {
+            for (index, row) in targets.enumerated() {
+                try Task.checkCancellation()
+                guard self.generation == jobGeneration else { return }
+                let providerID = row.isMusic ? musicProviderID : videoProviderID
+                let kind = Self.candidateSearchKind(for: row, providerID: providerID, kindOverride: kindOverride)
+                self.statusMessage = "Searching \(providerID.displayName): \(index + 1) of \(targets.count)…"
+                do {
+                    let provider = try await self.settings.provider(providerID)
+                    guard provider.capabilities.mediaKinds.contains(kind) else {
+                        throw AppModelError.message("\(providerID.displayName) does not support this media kind. Choose a compatible provider in Settings.")
+                    }
+                    let query = try Self.candidateSearchQuery(for: row, kind: kind, language: language,
+                        title: queryOverride, artist: artistOverride, album: albumOverride, year: yearOverride)
+                    let result = try await provider.search(query)
+                    try Task.checkCancellation()
+                    guard self.generation == jobGeneration else { return }
+                    self.candidates[row.id] = result
+                    self.rowErrors[row.id] = result.isEmpty ? "No catalog titles found. Edit the search or enter metadata manually." : nil
+                } catch is CancellationError { throw CancellationError() }
+                catch {
+                    try Task.checkCancellation()
+                    guard self.generation == jobGeneration else { return }
+                    let message = self.settings.providerErrorMessage(error, for: providerID)
+                    self.candidateSearchErrors[row.id] = message
+                    self.rowErrors[row.id] = message
+                }
+            }
+            self.rebuildRows()
+            self.statusMessage = "Search finished. Choose a catalog match in the inspector."
+        }
+    }
+
+    private nonisolated static func candidateSearchQuery(for row: LibraryRow, kind: MediaKind, language: String,
+                                                        title: String?, artist: String?, album: String?, year: String?) throws -> MetadataQuery {
+        let queryYear: Int?
+        if let year {
+            let text = year.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.isEmpty { queryYear = nil }
+            else {
+                guard let value = Int(text), (1...9999).contains(value) else {
+                    throw AppModelError.message(String(localized: "Enter a year from 1 to 9999, or leave it blank to search without a year."))
+                }
+                queryYear = value
+            }
+        } else { queryYear = row.year }
+        return MetadataQuery(title: title ?? row.title, kind: kind, year: queryYear, language: language,
+            artist: row.isMusic ? queryField(artist ?? row.artist) : nil,
+            album: row.isMusic ? queryField(album ?? row.album) : nil)
+    }
+
+    private nonisolated static func queryField(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private nonisolated static func candidateSearchKind(for row: LibraryRow, providerID: ProviderID,
+                                                        kindOverride: MediaKind?) -> MediaKind {
+        if row.isMusic { return .music }
+        if providerID == .jikan {
+            switch kindOverride {
+            case .movie: return .movie
+            case .series, .episode: return .series
+            default: return row.metadata?.confirmed == true && row.metadata?.kind == .movie ? .movie : .series
+            }
+        }
+        let kind = row.metadata?.kind ?? row.parsed.kind
+        return kind == .episode || kind == .series ? .series : .movie
+    }
+
+    private func prepareHistory(_ item: HistoryItem, recovery: RecoveryDirection?) {
+        guard canStartWorkspaceAction else { return }
+        invalidatePreview()
+        let requestGeneration = generation
+        runWork {
+            let leases = try await self.access.acquireMany(Set(item.requiredRootIDs))
+            defer { leases.close() }
+            let plan: RenamePlan
+            if let recovery { plan = try await self.coordinator.recoveryPlan(roots: leases.urls, operationID: item.id, direction: recovery) }
+            else { plan = try await self.coordinator.undoPlan(roots: leases.urls, operationID: item.id) }
+            let issues = try await self.coordinator.preflight(roots: leases.urls, plan: plan)
+            try Task.checkCancellation()
+            guard self.generation == requestGeneration else { return }
+            self.generation = plan.generation
+            self.installPreview(plan, additionalIssues: issues,
+                title: recovery == nil ? "Review Undo" : "Review Recovery", isUndo: recovery == nil, isRecovery: recovery != nil,
+                rootURLs: leases.urls)
+        }
+    }
+
+    private func installPreview(_ plan: RenamePlan, additionalIssues: [PlanIssue], title: String, isUndo: Bool,
+                                isRecovery: Bool = false, rootURLs: [UUID: URL] = [:]) {
+        let issues = Array(Set(plan.issues + additionalIssues)).sorted { $0.id < $1.id }
+        // Keep the exact coordinator-issued value, including recovery context and its digest.
+        let reviewed = plan
+        previewRows = reviewed.entries.map { ReviewRow($0, rootURLs: rootURLs) }
+        previewPlannedDirectoryPaths = (reviewed.plannedDirectories ?? []).map { directory in
+            guard let root = rootURLs[directory.rootID] else {
+                return ([directory.rootID.uuidString] + directory.components).joined(separator: "/")
+            }
+            return directory.components.reduce(root) { $0.appendingPathComponent($1, isDirectory: true) }.path
+        }
+        previewIssues = issues.map(\.message)
+        let issueFiles = Dictionary(files.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let entryFiles = Dictionary(reviewed.entries.map { ($0.source.id, $0.source) }, uniquingKeysWith: { first, _ in first })
+        previewIssueDetails = issues.map { issue in
+            let file = issue.fileID.flatMap { issueFiles[$0] ?? entryFiles[$0] }
+            return ReviewIssueRow(issue, file: file, rootURLs: rootURLs)
+        }
+        previewTitle = title
+        previewIsUndo = isUndo
+        previewIsRecovery = isRecovery
+        previewActionTitle = isRecovery && reviewed.changedEntries.isEmpty ? "Confirm Reconciliation" : (isUndo ? "Undo \(reviewed.changedEntries.count) File Changes" : "Rename \(reviewed.changedEntries.count) Files")
+        previewRootPaths = rootURLs.mapValues(\.path)
+        previewPlan = reviewed
+        for issue in issues { if let id = issue.fileID { rowErrors[id] = issue.message } }
+        rebuildRows()
+        statusMessage = issues.isEmpty ? "Review the exact names before applying." : "Resolve the preview issues before applying."
+    }
+
+    private func loadHistory() async {
+        do {
+            let operations = try await coordinator.history()
+            var leases: [FolderLease] = []
+            defer { for lease in leases { lease.close() } }
+            var rootURLs: [UUID: URL] = [:]
+            for id in Set(operations.flatMap(\.requiredRootIDs)) {
+                if let lease = try? await access.acquire(id) {
+                    leases.append(lease)
+                    rootURLs[id] = lease.url
+                }
+            }
+            history = operations.map { operation in
+                let outcomes = Dictionary(operation.outcomes.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+                return HistoryItem(id: operation.id, rootID: operation.rootID, requiredRootIDs: operation.requiredRootIDs,
+                    rootIdentities: operation.rootIdentities,
+                    title: "\(operation.entries.filter { !$0.isUnchanged }.count) File Changes",
+                    status: operation.isComplete ? "Completed" : (operation.isResolved ? "Recovered" : "Needs Recovery"),
+                    createdAt: operation.createdAt, detail: operation.message ?? "Names and identity checks are retained in the local operation journal.",
+                    canUndo: operation.isComplete && !operation.isResolved && !operation.entries.isEmpty,
+                    needsRecovery: !operation.entries.isEmpty && !operation.isComplete && !operation.isResolved,
+                    isComplete: operation.isComplete, isResolved: operation.isResolved,
+                    rows: operation.entries.map { ReviewRow($0, rootURLs: rootURLs, outcome: outcomes[$0.id], isResolved: operation.isResolved) })
+            }
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    private func runWork(_ operation: @escaping @MainActor () async throws -> Void) {
+        guard !isBusy else { return }
+        isBusy = true
+        cancellation = FileOperationCancellation()
+        workTask = Task {
+            defer { isBusy = false; workTask = nil }
+            do { try await operation() }
+            catch is CancellationError { statusMessage = "Cancelled. Existing reviewed metadata is preserved." }
+            catch FileSystemError.cancelled { statusMessage = "Cancelled. Existing reviewed metadata is preserved." }
+            catch {
+                errorMessage = error.localizedDescription
+                statusMessage = "This operation needs attention."
+                await loadHistory()
+            }
+        }
+    }
+
+    private func settingsChanged() {
+        guard !isApplying else { return }
+        candidates = [:]
+        candidateSearchErrors = [:]
+        rowErrors = [:]
+        invalidatePreview()
+        rebuildRows()
+    }
+
+    private func invalidatePreview() {
+        guard !isApplying else { return }
+        dismissNamePreview()
+        dismissBatchMetadata()
+        dismissDestination()
+        dismissAnimeMapping()
+        generation = UUID()
+        previewPlan = nil
+        previewRows = []
+        previewPlannedDirectoryPaths = []
+        previewIssues = []
+        previewIssueDetails = []
+        previewRootPaths = [:]
+    }
+
+    private func rebuildRows() {
+        guard !isPreparingRows else { presentationDirty = true; return }
+        isPreparingRows = true
+        presentationDirty = false
+        let revision = UUID()
+        presentationGeneration = revision
+        let files = files, metadata = metadata, included = includedIDs, errors = rowErrors
+        let fileRevision = fileGeneration
+        let urls = providerURLs, policy = settings.namingPolicy, destination = destinationConfiguration
+        let sourceRootName = folderURL?.lastPathComponent
+        presentationTask = Task {
+            defer {
+                isPreparingRows = false
+                if presentationDirty { rebuildRows() }
+            }
+            do {
+                let (updated, index, updatedCounts) = try await worker.run {
+                    let updated = Self.makeRows(files: files, metadata: metadata, included: included, errors: errors, urls: urls, policy: policy, destination: destination, sourceRootName: sourceRootName)
+                    let index = Dictionary(files.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                    var counts: [LibraryFilter: Int] = [.all: updated.count]
+                    for row in updated {
+                        let filter: LibraryFilter = switch row.statusKind {
+                        case .needsReview: .needsReview
+                        case .ready: .ready
+                        case .conflict: .conflicts
+                        case .skipped: .skipped
+                        }
+                        counts[filter, default: 0] += 1
+                    }
+                    return (updated, index, counts)
+                }
+                guard !Task.isCancelled, presentationGeneration == revision, !presentationDirty else { return }
+                indexedFiles = index
+                indexedFileGeneration = fileRevision
+                rows = updated
+                counts = updatedCounts
+                updateVisibleRows()
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func updateVisibleRows() {
+        filterTask?.cancel()
+        let revision = UUID(); filterGeneration = revision
+        let rows = rows, filter = filter, search = searchText.trimmingCharacters(in: .whitespacesAndNewlines), sort = sortOrder
+        let mediaFilter = mediaFilter, inclusionFilter = inclusionFilter, rootPath = folderURL?.path ?? ""
+        filterTask = Task {
+            do {
+                let (result, includedCount) = try await worker.runCancellable { cancellation in
+                    var matches: [LibraryRow] = []
+                    for row in rows {
+                        guard !cancellation.isCancelled else { throw CancellationError() }
+                        let matchesFilter = switch filter {
+                        case .all: true
+                        case .needsReview: row.statusKind == .needsReview
+                        case .ready: row.statusKind == .ready
+                        case .conflicts: row.statusKind == .conflict
+                        case .skipped: row.statusKind == .skipped
+                        }
+                        let kind = row.metadata?.kind ?? row.parsed.kind
+                        let matchesMedia = switch mediaFilter {
+                        case .all: true
+                        case .movies: !row.isMusic && row.snapshot.kind != .sidecar && kind == .movie
+                        case .episodes: !row.isMusic && row.snapshot.kind != .sidecar && (kind == .episode || kind == .series)
+                        case .music: row.isMusic
+                        }
+                        let matchesInclusion = switch inclusionFilter {
+                        case .all: true
+                        case .included: row.included
+                        case .excluded: !row.included
+                        }
+                        let matchesSearch = search.isEmpty || [row.currentName, row.proposedName ?? "", row.title,
+                            row.artist, row.album, row.albumArtist, row.episodeTitle,
+                            rootPath + "/" + row.snapshot.relativePath].contains { $0.localizedStandardContains(search) }
+                        if matchesFilter && matchesMedia && matchesInclusion && matchesSearch { matches.append(row) }
+                    }
+                    guard !cancellation.isCancelled else { throw CancellationError() }
+                    let sorted = matches.sorted(using: sort)
+                    return (sorted, sorted.reduce(0) { $0 + ($1.included ? 1 : 0) })
+                }
+                guard !Task.isCancelled, filterGeneration == revision else { return }
+                visibleRows = result
+                visibleIncludedCount = includedCount
+            } catch is CancellationError {
+                // Replaced search/facet work never publishes or raises an alert.
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private nonisolated static func makeRows(files: [FileSnapshot], metadata: [UUID: MetadataSelection], included: Set<UUID>, errors: [UUID: String], urls: [UUID: URL], policy: NamingPolicy, destination: DestinationConfiguration?, sourceRootName: String? = nil) -> [LibraryRow] {
+        let organization: LibraryOrganizationPlan?
+        if let destination, destination.mode == .organizedLibrary, let preset = policy.preset,
+           preset == .plex || preset == .jellyfin {
+            organization = Self.organizationPlan(destination, files: files, metadata: metadata,
+                included: Set(files.filter { $0.kind != .sidecar }.map(\.id)), preset: preset, directories: destination.directories)
+        } else { organization = nil }
+        let groups = SidecarAssociator.groups(in: files)
+        let byID = Dictionary(uniqueKeysWithValues: files.map { ($0.id, $0) })
+        let attachments = Dictionary(uniqueKeysWithValues: groups.map { ($0.primaryID, $0.sidecars.compactMap { byID[$0.fileID]?.leafName }) })
+        let associatedIDs = Set(groups.flatMap { $0.sidecars.map(\.fileID) })
+        return files.filter { $0.kind != .sidecar || !associatedIDs.contains($0.id) }.map { file in
+            let parsed = FilenameParser.parse(file.leafName)
+            let selection = metadata[file.id]
+            var proposed: String?
+            var statusKind: RowStatus = .needsReview
+            var status = "Needs Review"
+            if file.kind == .sidecar { status = "Unassociated sidecar"; statusKind = .skipped }
+            else if let selection {
+                do {
+                    proposed = try NamingEngine.destinationLeaf(for: file, metadata: selection, policy: policy)
+                    status = proposed == file.leafName ? "Unchanged" : "Ready"
+                    statusKind = .ready
+                    if let destination {
+                        if destination.mode == .organizedLibrary {
+                            guard let organization else {
+                                throw AppModelError.message(String(localized: "Choose Plex or Jellyfin to organize library folders."))
+                            }
+                            if let issue = organization.issues.first(where: { $0.fileID == nil || $0.fileID == file.id }) {
+                                throw AppModelError.message(issue.message)
+                            }
+                            guard let path = organization.requestedPaths[file.id] else {
+                                throw AppModelError.message(String(localized: "Confirm the metadata needed for this library folder."))
+                            }
+                            let existing = destination.directories.first { $0.destination.parentComponents == path }
+                            if existing?.destination.parentIdentity?.matchesObject(file.parentIdentity, allowDeviceChange: true) != true {
+                                status = String(localized: "Ready to Organize")
+                            }
+                        } else {
+                            guard let kind = DestinationMediaKind.from(selection.kind), let route = destination.routes[kind] else {
+                                throw AppModelError.message(String(localized: "Choose a destination for this media type."))
+                            }
+                            if route.parentIdentity?.matchesObject(file.parentIdentity, allowDeviceChange: true) != true {
+                                status = String(localized: "Ready to Move")
+                            }
+                        }
+                    }
+                    let parentName: String?
+                    if let destination {
+                        if destination.mode == .organizedLibrary {
+                            parentName = organization?.requestedPaths[file.id]?.last ?? destination.folderURL.lastPathComponent
+                        } else if let kind = DestinationMediaKind.from(selection.kind), let route = destination.routes[kind] {
+                            parentName = route.parentComponents.last ?? destination.folderURL.lastPathComponent
+                        } else { parentName = nil }
+                    } else { parentName = file.parentComponents.last ?? sourceRootName }
+                    if let issue = RenamePlanner.jellyfinMovieVersionIssue(
+                        destinationBasename: try NamingEngine.basename(metadata: selection, policy: policy),
+                        metadata: selection, policy: policy, parentDirectoryName: parentName, fileID: file.id) {
+                        throw AppModelError.message(issue.message)
+                    }
+                } catch { status = error.localizedDescription; statusKind = .conflict }
+            }
+            if let error = errors[file.id] { status = error; statusKind = .conflict }
+            return LibraryRow(snapshot: file, parsed: parsed, metadata: selection, proposedName: proposed,
+                included: included.contains(file.id), status: status, statusKind: statusKind,
+                sidecarNames: attachments[file.id] ?? [], providerURL: selection?.catalogURL ?? urls[file.id])
+        }
+    }
+
+    private nonisolated static func candidateID(_ candidate: MetadataCandidate) -> String {
+        [candidate.identity.provider.rawValue, candidate.identity.kind.rawValue, candidate.identity.recordID,
+         candidate.identity.releaseID ?? candidate.music?.releaseID ?? "", candidate.identity.trackID ?? "",
+         candidate.music?.discNumber.map(String.init) ?? "", candidate.music?.trackNumber.map(String.init) ?? ""].joined(separator: ":")
+    }
+
+    private nonisolated static func identityKey(_ file: FileSnapshot) -> String {
+        "\(file.identity.volumeUUID):\(file.identity.inode):\(file.identity.birthSeconds):\(file.identity.birthNanoseconds)"
+    }
+
+    private nonisolated static func preserveIdentity(_ file: FileSnapshot, previousIDs: [String: UUID]) -> FileSnapshot {
+        FileSnapshot(id: previousIDs[identityKey(file)] ?? file.id, rootID: file.rootID,
+                     relativeComponents: file.relativeComponents, identity: file.identity, parentIdentity: file.parentIdentity, kind: file.kind)
+    }
+
+    private func createFixture() async throws {
+        let fixtureRoot = supportURL.appendingPathComponent("SyntheticMedia", isDirectory: true)
+        let manifestURL = supportURL.appendingPathComponent("fixture-identity.json")
+        let id = try await worker.run {
+            if FileManager.default.fileExists(atPath: manifestURL.path) {
+                return try JSONDecoder().decode(UUID.self, from: Data(contentsOf: manifestURL))
+            }
+            try FileManager.default.createDirectory(at: fixtureRoot, withIntermediateDirectories: true)
+            let fixtures = ["Arrival.2016.1080p.mkv", "Arrival.2016.1080p.en.forced.srt", "Severance.S01E02.1080p.mkv"]
+            for name in fixtures {
+                let destination = fixtureRoot.appendingPathComponent(name)
+                if !FileManager.default.fileExists(atPath: destination.path) {
+                    try Data("Synthetic ReelFinch UI fixture: \(name)\n".utf8).write(to: destination, options: .withoutOverwriting)
+                }
+            }
+            let id = UUID()
+            try JSONEncoder().encode(id).write(to: manifestURL, options: .atomic)
+            return id
+        }
+        access.registerFixture(fixtureRoot, id: id)
+        fixtureRootID = id
+        rootID = id
+        folderURL = fixtureRoot
+        scan()
+    }
+}

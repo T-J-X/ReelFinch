@@ -1,0 +1,4 @@
+interface:
+  display_name: "ReelFinch Development"
+  short_description: "Polish ReelFinch with coordinated SwiftUI workers"
+  default_prompt: "Use $reelfinch-development to implement an owned production-polish packet from docs/PRODUCTION_POLISH_HANDOVER.md and verify it within the current authorization and safety contracts."

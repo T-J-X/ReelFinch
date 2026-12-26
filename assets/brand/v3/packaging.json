@@ -1,0 +1,16 @@
+{
+  "source": "ReelFinch/Resources/ReelFinchIcon.icon",
+  "renderer": "/Applications/Xcode-beta 2.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool",
+  "renderer_version": "{\n  \"bundle-version\" : \"125\",\n  \"short-bundle-version\" : \"2.0\"\n}",
+  "design_generation": 27,
+  "minimum_deployment_target": "15.7",
+  "renditions": [
+    "Default",
+    "Dark",
+    "ClearLight",
+    "ClearDark",
+    "TintedLight",
+    "TintedDark"
+  ],
+  "note": "Headless renderer exports; not Dock or GUI acceptance evidence."
+}

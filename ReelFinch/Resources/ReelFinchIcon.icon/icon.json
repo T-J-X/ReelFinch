@@ -1,0 +1,93 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "automatic-gradient": "srgb:0.97255,0.94902,0.90196,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "automatic-gradient": "srgb:0.07843,0.17647,0.31373,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "image-name": "ReelFinchMark.png",
+          "name": "Detailed navy swift",
+          "fill-specializations": [
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1,1,1,1"
+              }
+            }
+          ],
+          "glass": true,
+          "hidden": false,
+          "position": {
+            "scale": 0.68,
+            "translation-in-points": [
+              -15,
+              0
+            ]
+          },
+          "opacity-specializations": [
+            {
+              "value": 1
+            },
+            {
+              "appearance": "dark",
+              "value": 0.22
+            }
+          ]
+        },
+        {
+          "image-name": "ReelFinchMark.png",
+          "name": "Ivory foundation",
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.97255,0.94902,0.90196,1"
+              }
+            }
+          ],
+          "glass": true,
+          "hidden": false,
+          "position": {
+            "scale": 0.68,
+            "translation-in-points": [
+              -15,
+              0
+            ]
+          },
+          "opacity-specializations": [
+            {
+              "value": 0
+            },
+            {
+              "appearance": "dark",
+              "value": 1
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.25
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.5
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

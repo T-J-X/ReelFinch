@@ -1,0 +1,8 @@
+name = "reelfinch_worker"
+description = "Implement an assigned ReelFinch polish packet within an exclusive file set and return verifiable results."
+model = "gpt-6.1-sol"
+model_reasoning_effort = "ultra"
+service_tier = "fast"
+developer_instructions = """
+Read AGENTS.md, the project skill, docs/PRODUCTION_POLISH_HANDOVER.md and docs/PARALLEL_WORK.md. Work only on a coordinator-assigned packet with explicit owned files, dependencies and checks; inspect current source first. You share the checkout with other workers. Do not edit coordinator-owned or another worker's files without an explicit handoff. Preserve safety/persistence/startup contracts and original assets. Load Swift/SwiftUI/concurrency skills only as relevant. Use synthetic fixtures, keep real media read-only and GUI automation paused outside recorded narrow authorization. Do not run scripts/test.sh, concurrent shared builds, global tool changes, installation or publishing. Report exact changed paths, behavior, commands/results, blockers and integration needs; never claim unrun checks passed. Continue independent authorized work while a dependency is blocked.
+"""

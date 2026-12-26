@@ -1,0 +1,37 @@
+# Workflow substitutes and public user signals
+
+Checked **30 September 2026** by `/root`, using public first-party documentation/support forums. These adjacent tools explain alternative ways to solve a user's job; they are not all direct native Mac renamers. No application, daemon, download client or server was installed or exercised. Prices and current binary compatibility were not qualified for this adjacent set.
+
+## Adjacent products and the built-in baseline
+
+| Tool | Documented job | Implication for ReelFinch — inference |
+| --- | --- | --- |
+| Sonarr | An episodic collection/PVR workflow with release search, download-client integration and automatic failed-download handling. [Official Sonarr site](https://sonarr.tv/) | Unattended acquisition is a different job. Learn from coherent episode/library context without adding download clients or background automation. |
+| Radarr | Movie collection management with quality profiles, release search and client integration; the official API exposes movie/import/naming configuration and rename operations. [Official Radarr site](https://radarr.video/), [API documentation](https://radarr.video/docs/api/) | Movie organization does not by itself differentiate ReelFinch. Its opportunity is a comprehensible local selected-file review for existing media, within qualified volumes. |
+| Lidarr | Music collection management, RSS/indexer/download-client workflows, sorting/renaming and metadata writing. [Official Lidarr site](https://lidarr.audio/) | A song's tags, release identity and filename are separate jobs. A filename-only app must explain the boundary and keep manual naming useful when external services fail. Tag writes/acquisition remain excluded. |
+| Shoko | Anime collection management using hash-based AniDB matching, automatic rename/move plugins and player integrations. [Official Shoko site](https://shokoanime.com/) | Content hashes and server integrations are excluded here. Transparent reviewed mappings can serve users who want deliberate local organization, but cannot identify unknowable content automatically. |
+| Hazel | Native Mac folder-monitoring rules using conditions/local metadata and actions including rename, move/copy and subfolder sorting. [Folders and rules](https://www.noodlesoft.com/manual/hazel/hazel-basics/about-folders-rules/), [action reference](https://www.noodlesoft.com/manual/hazel/attributes-actions/action-reference/) | Rules are useful for unattended repeated work. Watch folders, uploads, scripts and folder mutation expand the contract. The presence of optional replace/delete actions is not evidence that Hazel is unsafe or uses them by default. |
+| Finder — built-in baseline | Batch renaming offers text replacement, adding text and a formatting/numbering workflow. [Apple batch-renaming guide](https://support.apple.com/en-ph/guide/mac-help/-mchlp1144/mac) | ReelFinch must make media-specific identification and reviewed destinations worth opening another app. Simple text replacement alone has a built-in alternative. No Finder action was performed. |
+
+Shoko's official Lua-renamer FAQ explicitly explains that its AniDB source does not have a conventional season concept and recommends relevant server plugins for that workflow. **Inference:** cross-catalog anime season equivalence is a real domain problem, not a cosmetic naming setting. This supports keeping Jikan/MAL source numbering and the reviewed target separate; it does not establish that AniDB and MAL have identical entry semantics. [Shoko season-mapping FAQ](https://docs.shokoanime.com/renamer-plugins/lua/faq)
+
+## Public support examples: signals, not prevalence
+
+These deliberately selected examples illustrate failure modes worth testing. They do **not** form a representative sample, quantify market dissatisfaction, prove a current competitor defect or rank products. A historical forum answer must not be presented as the current state of an API.
+
+| Dated first-party example | What the discussion establishes | Product/test implication — inference |
+| --- | --- | --- |
+| FileBot support, July–September 2025: alternate episode orders | A user distinguishes joined/alternate DVD orders. The maintainer describes available order choices and a then-current TVDB API problem. This is historical; its 2026 resolution was not checked. [Matching based on an alternate order](https://www.filebot.net/forums/viewtopic.php?p=65357) | Show the actual supported order, distinguish catalog website data from API availability, and preserve a manual path. Do not relabel aired metadata as DVD order. |
+| Plex support, 30 July 2025: selecting DVD mode | A user reports overlooking an order control; the answer points to Plex naming/order documentation. [Import episodes manually](https://forums.plex.tv/t/import-episodes-manually/927290) | Put numbering assumptions near the mapping decision and final review. Discoverability should be tested, not assumed from having a Settings control. |
+| MetaBrainz support, 8 December 2024: wrong album edition | Participants describe release search, browser lookup and Other Versions selection after a near match. [Wrong-album support discussion](https://community.metabrainz.org/t/what-to-do-if-picard-scans-and-picks-the-wrong-album/728598) | A correct recording is not sufficient evidence for the intended release/track. Make edition correction visible without discarding unrelated confirmed facts. |
+| MetaBrainz support, 13–15 December 2025: compilation matching | An individual-track collection triggers discussion of recording versus release matching and available metadata. The user's own example is not treated as authoritative discography. [Compilation-matching discussion](https://community.metabrainz.org/t/can-i-get-musicbrainz-to-not-try-to-group-songs-together-on-one-complication-album/813882) | Test loose tracks separately from full albums; preserve unknown release facts. Never infer an original album simply from finding the recording on a compilation. |
+
+No participants were contacted, recruited or profiled, and no support-message contents were copied into product UI. The research uses short paraphrases and direct links. Interviews and hands-on task comparisons remain unperformed and would require a distinct actual study rather than turning these anecdotes into a market claim.
+
+## Future evidence that would validate the opportunity
+
+Use the same declared task/ground truth for every product, only within that product's documented scope. Report unsupported tasks separately; do not score an automation manager down for not being a manual renamer or a tagger down for editing tags when that is its intended job. Keep live service availability separate from offline UI execution and matching correctness.
+
+Measure exact identity correctness, unresolved-case handling, task completion, corrections, time to a reviewed plan, inclusion/path comprehension and recovery after bounded interruption. A user must be able to explain what will change before Apply. Unsafe or invented matches are failures even if they save clicks. Price, installed runtime dependencies and setup steps belong alongside results, not inside an unvalidated “best” score.
+
+Those comparisons, user sessions, external outreach and broader desktop work were **not performed** by this research. The [native benchmark](NATIVE_MAC_QUALITY_BENCHMARK.md) and [product roadmap](../../PRODUCT_ROADMAP.md) define future measurable acceptance without resuming paused automation.

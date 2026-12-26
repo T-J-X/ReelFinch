@@ -1,0 +1,370 @@
+import Foundation
+import Observation
+import ReelFinchDomain
+import ReelFinchProviders
+
+enum NamingProfile: String, CaseIterable, Identifiable {
+    case standard, plex, jellyfin, custom
+    var id: String { rawValue }
+    var displayName: String { self == .custom ? "Custom" : (NamingPreset(rawValue: rawValue)?.displayName ?? "Standard") }
+    var title: String { displayName }
+}
+
+enum SettingsDestination: Hashable {
+    case general, appearance, providers, naming, privacy
+}
+
+@MainActor @Observable
+final class SettingsModel {
+    var settingsDestination: SettingsDestination = .general
+    var providerID: ProviderID { didSet { preferences.set(providerID.rawValue, forKey: "provider"); invalidateConnectionTest(); changed() } }
+    var musicProviderID: ProviderID { didSet { preferences.set(musicProviderID.rawValue, forKey: "musicProvider"); invalidateConnectionTest(); changed() } }
+    var musicBrainzContact: String { didSet { musicBrainzContactChanged() } }
+    var namingProfile: NamingProfile { didSet { applyNamingProfile() } }
+    var language: String { didSet { preferences.set(language, forKey: "language"); invalidateConnectionTest(); changed() } }
+    var includeSubfolders: Bool { didSet { preferences.set(includeSubfolders, forKey: "recursive"); changed() } }
+    var movieTemplate: String { didSet { if movieTemplate != oldValue { preferences.set(movieTemplate, forKey: "movieTemplate"); templateChanged() } } }
+    var episodeTemplate: String { didSet { if episodeTemplate != oldValue { preferences.set(episodeTemplate, forKey: "episodeTemplate"); templateChanged() } } }
+    var musicTemplate: String { didSet { if musicTemplate != oldValue { preferences.set(musicTemplate, forKey: "musicTemplate"); templateChanged() } } }
+    var episodeOrder: EpisodeOrder { didSet { preferences.set(episodeOrder.rawValue, forKey: "episodeOrder"); changed() } }
+    private(set) var hasTMDbCredential = false
+    private(set) var hasTVDBCredential = false
+    private(set) var isSavingCredentials = false
+    var isLocked = false
+    private(set) var credentialStatus = "Credentials are stored only in Keychain."
+    private(set) var isTestingConnection = false
+    private(set) var connectionStatus = ""
+    private(set) var movieTemplateExample = ""
+    private(set) var episodeTemplateExample = ""
+    private(set) var musicTemplateExample = ""
+    private(set) var multiDiscTemplateExample = ""
+    private(set) var namingBasePreset: NamingPreset
+    var errorMessage: String?
+    @ObservationIgnored var onChange: (() -> Void)?
+    @ObservationIgnored var onCredentialsWillChange: (() -> Void)?
+    @ObservationIgnored private let preferences: UserDefaults
+    @ObservationIgnored private let credentials: CredentialStore
+    @ObservationIgnored private var tmdb: TMDbProvider?
+    @ObservationIgnored private var tvdb: TVDBProvider?
+    @ObservationIgnored private var jikan: JikanProvider?
+    @ObservationIgnored private var musicBrainz: MusicBrainzProvider?
+    @ObservationIgnored private var iTunes: ITunesProvider?
+    @ObservationIgnored private var isApplyingPreset = false
+    @ObservationIgnored private var credentialRevision = UUID()
+    @ObservationIgnored private var connectionTask: Task<Void, Never>?
+    @ObservationIgnored private var templateTask: Task<Void, Never>?
+    @ObservationIgnored private let templateWorker = AppStorageWorker()
+
+    init(preferences: UserDefaults = .standard, credentials: CredentialStore = CredentialStore()) {
+        self.preferences = preferences
+        self.credentials = credentials
+        let storedVideoProvider = ProviderID(rawValue: preferences.string(forKey: "provider") ?? "") ?? .tmdb
+        providerID = [.tmdb, .tvdb, .jikan].contains(storedVideoProvider) ? storedVideoProvider : .tmdb
+        let storedMusicProvider = ProviderID(rawValue: preferences.string(forKey: "musicProvider") ?? "") ?? .iTunes
+        musicProviderID = [.musicBrainz, .iTunes].contains(storedMusicProvider) ? storedMusicProvider : .iTunes
+        musicBrainzContact = preferences.string(forKey: "musicBrainzContact") ?? ""
+        language = preferences.string(forKey: "language") ?? "en"
+        includeSubfolders = preferences.object(forKey: "recursive") == nil ? true : preferences.bool(forKey: "recursive")
+        let initialMovie = preferences.string(forKey: "movieTemplate") ?? NamingTemplate.movie.source
+        let initialEpisode = preferences.string(forKey: "episodeTemplate") ?? NamingTemplate.episode.source
+        let initialMusic = preferences.string(forKey: "musicTemplate") ?? NamingTemplate.music.source
+        movieTemplate = initialMovie
+        episodeTemplate = initialEpisode
+        musicTemplate = initialMusic
+        let defaultProfile: NamingProfile = initialMovie == NamingTemplate.movie.source && initialEpisode == NamingTemplate.episode.source && initialMusic == NamingTemplate.music.source ? .standard : .custom
+        let initialProfile = NamingProfile(rawValue: preferences.string(forKey: "namingProfile") ?? "") ?? defaultProfile
+        namingProfile = initialProfile
+        namingBasePreset = NamingPreset(rawValue: preferences.string(forKey: "namingPresetBase") ?? "") ?? NamingPreset(rawValue: initialProfile.rawValue) ?? .standard
+        episodeOrder = EpisodeOrder(rawValue: preferences.string(forKey: "episodeOrder") ?? "") ?? .aired
+        updateTemplateExamples()
+    }
+
+    var namingPolicy: NamingPolicy {
+        NamingPolicy(movieTemplate: NamingTemplate(source: movieTemplate), episodeTemplate: NamingTemplate(source: episodeTemplate),
+                     musicTemplate: NamingTemplate(source: musicTemplate), preset: namingBasePreset == .standard ? nil : namingBasePreset)
+    }
+
+    func selectSettings(_ destination: SettingsDestination) {
+        settingsDestination = destination
+    }
+
+    func namingProfileRequiresConfirmation(_ profile: NamingProfile) -> Bool {
+        guard profile != namingProfile, profile != .custom else { return false }
+        let base = namingBasePreset.policy
+        return movieTemplate != base.movieTemplate.source || episodeTemplate != base.episodeTemplate.source ||
+            musicTemplate != (base.musicTemplate ?? .music).source
+    }
+
+    func selectNamingProfile(_ profile: NamingProfile) {
+        guard !isLocked, profile != namingProfile else { return }
+        namingProfile = profile
+    }
+
+    func providerServiceNotice(for providerID: ProviderID) -> String? {
+        guard providerID == .jikan else { return nil }
+        return String(localized: "Jikan announced 1 October 2026 as the scheduled discontinuation date for its public API. Requests may be unavailable. Your reviewed metadata and manual naming remain available; ReelFinch does not switch catalogs automatically.")
+    }
+
+    func providerErrorMessage(_ error: any Error, for providerID: ProviderID) -> String {
+        switch (providerID, error as? ProviderError) {
+        case (.jikan, .unavailable):
+            return String(localized: "Jikan could not complete this request. Its public API was scheduled for discontinuation on 1 October 2026. You can continue with manual metadata and naming; ReelFinch does not switch catalogs automatically.")
+        case (.jikan, .timedOut):
+            return String(localized: "The Jikan request timed out. Its public API was scheduled for discontinuation on 1 October 2026. You can continue with manual metadata and naming; ReelFinch does not switch catalogs automatically.")
+        case (.jikan, .accessDenied):
+            return String(localized: "Jikan denied this request. Jikan does not require a user account or API key. You can enter metadata manually.")
+        case (.iTunes, .accessDenied):
+            return String(localized: "iTunes denied this request. iTunes catalog search does not require a user account or API key. You can enter metadata manually.")
+        default:
+            return error.localizedDescription
+        }
+    }
+
+    func resetTemplate(for kind: MediaKind) {
+        guard !isLocked else { return }
+        let policy = namingBasePreset.policy
+        switch kind {
+        case .movie:
+            if movieTemplate != policy.movieTemplate.source { movieTemplate = policy.movieTemplate.source }
+        case .episode:
+            if episodeTemplate != policy.episodeTemplate.source { episodeTemplate = policy.episodeTemplate.source }
+        case .music:
+            let source = (policy.musicTemplate ?? .music).source
+            if musicTemplate != source { musicTemplate = source }
+        default: return
+        }
+    }
+
+    func useEpisodeTemplate(includingTitles: Bool) {
+        guard !isLocked else { return }
+        let source = namingBasePreset.policy.episodeTemplate.source
+        let template = includingTitles ? source : source.replacingOccurrences(of: " - {episodeTitle}", with: "")
+        if episodeTemplate != template { episodeTemplate = template }
+    }
+
+    func effectiveProvider(for kind: MediaKind) -> ProviderID { kind == .music ? musicProviderID : providerID }
+
+    func providerSetupMessage(for providerID: ProviderID) -> String? {
+        switch providerID {
+        case .tmdb:
+            hasTMDbCredential ? nil : String(localized: "Add a TMDb API Read Access Token in Settings → Providers, or enter metadata manually.")
+        case .tvdb:
+            hasTVDBCredential ? nil : String(localized: "Add a TheTVDB API key in Settings → Providers, or enter metadata manually.")
+        case .musicBrainz:
+            MusicBrainzProvider.isValidContact(musicBrainzContact) ? nil : String(localized: "Add a valid contact email or HTTPS website in Settings → Providers to search MusicBrainz. Manual metadata works offline.")
+        case .iTunes, .jikan:
+            nil
+        }
+    }
+
+    func loadCredentialPresence() async {
+        do {
+            hasTMDbCredential = try await credentials.read("tmdb.token") != nil
+            hasTVDBCredential = try await credentials.read("tvdb.apikey") != nil
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func provider(_ providerID: ProviderID) async throws -> any MetadataProvider {
+        guard !isSavingCredentials else { throw CancellationError() }
+        let revision = credentialRevision
+        switch providerID {
+        case .tmdb:
+            if let tmdb { return tmdb }
+            guard let token = try await credentials.read("tmdb.token") else { throw AppModelError.message("Set up TMDb in Settings to search its catalog.") }
+            guard revision == credentialRevision else { throw CancellationError() }
+            let provider = TMDbProvider(token: token)
+            tmdb = provider
+            return provider
+        case .tvdb:
+            if let tvdb { return tvdb }
+            guard let apiKey = try await credentials.read("tvdb.apikey") else { throw AppModelError.message("Set up TheTVDB in Settings to search its catalog.") }
+            let pin = try await credentials.read("tvdb.pin")
+            guard revision == credentialRevision else { throw CancellationError() }
+            let provider = TVDBProvider(apiKey: apiKey, pin: pin, tokenStore: KeychainProviderTokenStore(store: credentials))
+            tvdb = provider
+            return provider
+        case .jikan:
+            if let jikan { return jikan }
+            let provider = JikanProvider()
+            jikan = provider
+            return provider
+        case .musicBrainz:
+            if let musicBrainz { return musicBrainz }
+            let contact = musicBrainzContact.trimmingCharacters(in: .whitespacesAndNewlines)
+            let provider = MusicBrainzProvider(userAgentContact: contact.isEmpty ? nil : contact)
+            musicBrainz = provider
+            return provider
+        case .iTunes:
+            if let iTunes { return iTunes }
+            let provider = ITunesProvider()
+            iTunes = provider
+            return provider
+        }
+    }
+
+    func saveTMDbToken(_ token: String) {
+        changeCredentials {
+            let value = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            try await self.credentials.write(value, account: "tmdb.token")
+        }
+    }
+
+    func saveTVDBCredentials(apiKey: String, pin: String) {
+        changeCredentials {
+            let value = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty else { throw CredentialError.empty }
+            try await self.credentials.write(value, account: "tvdb.apikey")
+            let pin = pin.trimmingCharacters(in: .whitespacesAndNewlines)
+            if pin.isEmpty { try await self.credentials.remove("tvdb.pin") }
+            else { try await self.credentials.write(pin, account: "tvdb.pin") }
+            try await self.credentials.remove("tvdb.session")
+        }
+    }
+
+    func removeTMDbCredential() {
+        changeCredentials { try await self.credentials.remove("tmdb.token") }
+    }
+
+    func removeTVDBCredential() {
+        changeCredentials {
+            try await self.credentials.remove("tvdb.apikey")
+            try await self.credentials.remove("tvdb.pin")
+            try await self.credentials.remove("tvdb.session")
+        }
+    }
+
+    func clearMetadataCache() {
+        guard !isLocked else { return }
+        Task {
+            await tmdb?.clearCache()
+            await tvdb?.clearCache()
+            await jikan?.clearCache()
+            await musicBrainz?.clearCache()
+            await iTunes?.clearCache()
+            credentialStatus = "Cached catalog responses cleared. Reviewed metadata and rename history are retained."
+        }
+    }
+
+    func testConnection(_ providerID: ProviderID) {
+        guard !isLocked, !isSavingCredentials, !isTestingConnection else { return }
+        let revision = credentialRevision
+        isTestingConnection = true
+        connectionStatus = "Testing \(providerID.displayName)…"
+        connectionTask = Task {
+            defer { isTestingConnection = false; connectionTask = nil }
+            do {
+                let provider = try await provider(providerID)
+                let query: MetadataQuery
+                switch providerID {
+                case .musicBrainz, .iTunes:
+                    query = MetadataQuery(title: "Clair de lune", kind: .music, language: language, artist: "Claude Debussy")
+                case .jikan:
+                    query = MetadataQuery(title: "Spirited Away", kind: .movie, year: 2001, language: language)
+                case .tmdb, .tvdb:
+                    query = MetadataQuery(title: "Arrival", kind: .movie, year: 2016, language: language)
+                }
+                _ = try await provider.search(query)
+                try Task.checkCancellation()
+                guard revision == credentialRevision else { return }
+                connectionStatus = "\(providerID.displayName) connection succeeded."
+            } catch is CancellationError {
+                guard revision == credentialRevision else { return }
+                connectionStatus = "Connection test cancelled."
+            } catch {
+                guard revision == credentialRevision else { return }
+                connectionStatus = providerErrorMessage(error, for: providerID)
+            }
+        }
+    }
+
+    private func changed() { updateTemplateExamples(); onChange?() }
+
+    private func templateChanged() {
+        guard !isApplyingPreset else { return }
+        if namingProfile != .custom { namingProfile = .custom }
+        else { changed() }
+    }
+
+    private func invalidateConnectionTest() {
+        connectionTask?.cancel()
+        credentialRevision = UUID()
+        connectionStatus = ""
+    }
+
+    private func musicBrainzContactChanged() {
+        preferences.set(musicBrainzContact, forKey: "musicBrainzContact")
+        invalidateConnectionTest()
+        let previousProvider = musicBrainz
+        musicBrainz = nil
+        Task { await previousProvider?.invalidate() }
+        changed()
+    }
+
+    private func applyNamingProfile() {
+        preferences.set(namingProfile.rawValue, forKey: "namingProfile")
+        if let preset = NamingPreset(rawValue: namingProfile.rawValue) {
+            namingBasePreset = preset
+            preferences.set(preset.rawValue, forKey: "namingPresetBase")
+            isApplyingPreset = true
+            movieTemplate = preset.policy.movieTemplate.source
+            episodeTemplate = preset.policy.episodeTemplate.source
+            musicTemplate = (preset.policy.musicTemplate ?? .music).source
+            isApplyingPreset = false
+        }
+        changed()
+    }
+
+    private func updateTemplateExamples() {
+        templateTask?.cancel()
+        let policy = namingPolicy
+        templateTask = Task {
+            do {
+                try await Task.sleep(for: .milliseconds(120))
+                let examples = try await templateWorker.run {
+                    func render(_ metadata: MetadataSelection, fileExtension suffix: String) -> String {
+                        do {
+                            let leaf = try NamingEngine.basename(metadata: metadata, policy: policy) + "." + suffix
+                            try NamingEngine.validateLeaf(leaf, maximumNameBytes: policy.maximumNameBytes)
+                            return leaf
+                        } catch { return error.localizedDescription }
+                    }
+                    let movie = render(MetadataSelection(kind: .movie, title: "Example Film", year: 2020), fileExtension: "mkv")
+                    let episode = render(MetadataSelection(kind: .episode, title: "Example Series", year: 2022, season: 1,
+                        episodes: [EpisodeMetadata(number: 2, title: "Second Steps")]), fileExtension: "mkv")
+                    let music = render(MetadataSelection(kind: .music, title: "Blue Hour", year: 2024,
+                        music: MusicMetadata(artist: "Example Artist", album: "Example Album", albumArtist: "Example Artist",
+                            trackNumber: 3, discNumber: 1, discCount: 1)), fileExtension: "flac")
+                    let multiDisc = render(MetadataSelection(kind: .music, title: "Blue Hour", year: 2024,
+                        music: MusicMetadata(artist: "Example Artist", album: "Example Album", albumArtist: "Example Artist",
+                            trackNumber: 3, discNumber: 2, discCount: 2)), fileExtension: "flac")
+                    return (movie, episode, music, multiDisc)
+                }
+                try Task.checkCancellation()
+                movieTemplateExample = examples.0
+                episodeTemplateExample = examples.1
+                musicTemplateExample = examples.2
+                multiDiscTemplateExample = examples.3
+            } catch is CancellationError { }
+            catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func changeCredentials(_ operation: @escaping @MainActor () async throws -> Void) {
+        guard !isSavingCredentials else { return }
+        isSavingCredentials = true
+        invalidateConnectionTest()
+        onCredentialsWillChange?()
+        Task {
+            defer { isSavingCredentials = false }
+            await tmdb?.invalidate()
+            await tvdb?.invalidate()
+            tmdb = nil
+            tvdb = nil
+            do {
+                try await operation()
+                await loadCredentialPresence()
+                credentialStatus = "Keychain updated."
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+}
