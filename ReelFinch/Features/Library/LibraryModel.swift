@@ -625,31 +625,10 @@ final class LibraryModel {
                 onResolved?()
                 return
             }
-            var overrides = resolved.overrides
-            if resolved.kind == .movie, let previous = row.metadata, previous.kind == .movie {
-                let wasManual: Bool
-                if case .manual = previous.provenance { wasManual = true } else { wasManual = false }
-                if resolved.edition == nil, wasManual || previous.overrides["edition"] != nil {
-                    overrides["edition"] = previous.edition ?? ""
-                }
-                if resolved.part == nil, wasManual || previous.overrides["part"] != nil {
-                    overrides["part"] = previous.part.map(String.init) ?? ""
-                }
-            }
-            // Filename hints and saved clears are meaningful only inside the same media kind.
-            let previousMovie = (row.metadata?.kind ?? row.parsed.kind) == .movie
-            let priorEdition = previousMovie ? (row.metadata == nil ? row.parsed.edition : row.metadata?.edition) : nil
-            let priorPart = previousMovie ? (row.metadata == nil ? row.parsed.part : row.metadata?.part) : nil
-            self.metadata[rowID] = MetadataSelection(kind: resolved.kind, title: resolved.title, year: resolved.year,
-                season: resolved.season, episodes: resolved.episodes,
-                edition: resolved.kind == .movie ? resolved.edition ?? priorEdition : nil,
-                part: resolved.kind == .movie ? resolved.part ?? priorPart : nil,
-                language: resolved.language, order: resolved.order,
-                provenance: resolved.provenance, confirmed: true, overrides: overrides,
-                actualTitleLanguage: resolved.actualTitleLanguage, catalogURL: resolved.catalogURL, music: resolved.music,
-                anime: resolved.anime)
+            let review = CatalogReview(confirmed: resolved, parsed: row.parsed, previous: row.metadata)
+            self.metadata[rowID] = review.selection
             self.metadataRevisions[rowID] = UUID()
-            self.originalProviderMetadata[rowID] = self.metadata[rowID]
+            self.originalProviderMetadata[rowID] = review.provider
             self.providerURLs[rowID] = candidate.catalogURL
             self.rowErrors[rowID] = nil
             self.rebuildRows()
