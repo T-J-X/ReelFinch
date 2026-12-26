@@ -559,6 +559,7 @@ struct FileLocationComparisonPanel: View {
     let newPath: String?
     var isSidecar = false
     var unavailableReason: String? = nil
+    var estimatedTarget = false
     var changesDirectory: Bool? = nil
     var isHistory = false
     var lastRecordedPath: String? = nil
@@ -601,7 +602,7 @@ struct FileLocationComparisonPanel: View {
                             .accessibilityHidden(true)
                         ReviewLocationPane(nameLabel: isHistory ? "Planned Name" : "New Name",
                             name: newName ?? (currentName == nil ? "The new filename appears here" : (unavailableReason ?? "Choose a match or enter metadata")),
-                            pathLabel: "Target Path", path: newPath ?? (currentName == nil ? "The target path appears here" : (unavailableReason ?? "A target path needs a valid filename proposal")),
+                            pathLabel: estimatedTarget ? "Estimated Target Path" : "Target Path", path: newPath ?? (currentName == nil ? "The target path appears here" : (unavailableReason ?? "A target path needs a valid filename proposal")),
                             emphasized: nameChanges || folderChanges,
                             nameIdentifier: "newComparisonName", pathIdentifier: "newComparisonPath")
                             .frame(width: paneWidth, alignment: .topLeading)
@@ -637,7 +638,9 @@ struct FileLocationComparisonPanel: View {
     private var folderChanges: Bool {
         if let changesDirectory { return changesDirectory }
         guard let currentPath, let newPath else { return false }
-        return (currentPath as NSString).deletingLastPathComponent != (newPath as NSString).deletingLastPathComponent
+        let from = (currentPath as NSString).deletingLastPathComponent
+        let to = (newPath as NSString).deletingLastPathComponent
+        return !from.utf8.elementsEqual(to.utf8)
     }
 }
 

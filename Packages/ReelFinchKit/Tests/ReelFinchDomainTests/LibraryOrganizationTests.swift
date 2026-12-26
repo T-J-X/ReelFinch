@@ -136,6 +136,79 @@ struct LibraryOrganizationTests {
         #expect(result.requestedPaths.values.first == ["TV Series", annotated, "Season 3"])
     }
 
+    @Test
+    func `Large existing libraries reuse the correct movie and series folders across repeated episodes`() {
+        var files: [FileSnapshot] = []
+        var selections: [UUID: MetadataSelection] = [:]
+        var expected: [UUID: [String]] = [:]
+        var movies: [String] = []
+        var shows: [String] = []
+        var inventory = [directory([], names: ["Films", "TV Series", "Music"])]
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        for number in 1...2_000 {
+            let file = fixtures.file("Film-\(number).mkv", inode: UInt64(10_000 + number))
+            let title = "Archive \(number)"
+            let folder = "ARCHIVE \(number) (2020)" + (number.isMultiple(of: 2) ? " [tmdbid-\(number)]" : "")
+            files.append(file)
+            movies.append(folder)
+            selections[file.id] = .init(kind: .movie, title: title, year: 2020,
+                provenance: .catalog(identity: .init(provider: .tmdb, kind: .movie, recordID: String(number)), retrievedAt: date))
+            expected[file.id] = ["Films", folder]
+        }
+        for number in 1...100 {
+            let title = "Series \(number)"
+            let folder = "\(title) (2022) {tvdb-\(number)}"
+            shows.append(folder)
+            inventory.append(directory(["TV Series", folder], names: ["Season 1", "SEASON_02"], inode: UInt64(100 + number)))
+            for episode in 1...10 {
+                let file = fixtures.file("Show-\(number)-\(episode).mp4", inode: UInt64(20_000 + files.count))
+                files.append(file)
+                selections[file.id] = .init(kind: .episode, title: title, year: 2022, season: 2,
+                    episodes: [.init(number: episode)], provenance: .catalog(identity: .init(provider: .tvdb, kind: .episode,
+                        recordID: "\(number)-\(episode)", seriesID: String(number)), retrievedAt: date))
+                expected[file.id] = ["TV Series", folder, "SEASON_02"]
+            }
+        }
+        inventory.append(directory(["Films"], names: movies.reversed(), inode: 30))
+        inventory.append(directory(["TV Series"], names: shows.reversed(), inode: 31))
+        let result = LibraryOrganization.plan(files: files, selections: selections, selectedIDs: Set(selections.keys),
+            preset: .plex, root: root, rootPathComponents: ["Media"], directories: inventory)
+        #expect(result.issues.isEmpty)
+        #expect(result.requestedPaths == expected)
+    }
+
+    @Test(arguments: [
+        ["Example Series (2022)", "EXAMPLE SERIES (2022)"],
+        ["Example Series (2022)", "Example Series (2022) {tvdb-42}"],
+        ["Example Series (2022) (TVDBID-42)", "EXAMPLE SERIES (2022) [tvdb-42]"],
+        ["Example Series (2022) [unknown catalog]"]
+    ])
+    func `Ambiguous titles and unfamiliar annotations cannot become new folders`(names: [String]) {
+        let result = organize(episodeMetadata(provider: .tvdb), context: ["TV Shows"],
+                              directories: [directory([], names: names)])
+        #expect(result.requestedPaths.isEmpty)
+        #expect(result.issues.map(\.code) == ["libraryOrganization"])
+    }
+
+    @Test
+    func `A provider match is scoped to its parent and does not collapse equivalent season aliases`() {
+        let title = "Example Series (2022)"
+        let tagged = "\(title) {tvdb-42}"
+        let other = "\(title) {tvdb-99}"
+        let inventory = [directory([], names: [other, tagged]), directory([other], names: ["Season 03"], inode: 31)]
+        let metadata = episodeMetadata(provider: .tvdb)
+        let correct = organize(metadata, context: ["TV"], directories: inventory + [
+            directory([tagged], names: ["Season 3"], inode: 32)
+        ])
+        #expect(correct.issues.isEmpty)
+        #expect(correct.requestedPaths.values.first == [tagged, "Season 3"])
+        let ambiguous = organize(metadata, context: ["TV"], directories: inventory + [
+            directory([tagged], names: ["Season 3", "SEASON-03"], inode: 32)
+        ])
+        #expect(ambiguous.requestedPaths.isEmpty)
+        #expect(ambiguous.issues.map(\.code) == ["libraryOrganization"])
+    }
+
     @Test(arguments: ["Example Series (2022) {tvdb-99}", "Example Series (2022) [tmdbid-42]",
                       "Example Series (2022) (TVDBID-99)", "Example Series (2022) (tmdb-42)",
                       "Example Series (2022) (imdbid-tt42)"])
@@ -210,6 +283,26 @@ struct LibraryOrganizationTests {
         let result = organize(metadata, context: context)
         #expect(result.issues.isEmpty)
         #expect(result.requestedPaths.values.first == (albumRoot ? [] : ["Album"]))
+    }
+
+    @Test
+    func `Music lookup preserves original Unicode bytes and refuses alternate album spellings`() throws {
+        let artist = "CAFE\u{301}"
+        let album = "de\u{301}but"
+        let metadata = MetadataSelection(kind: .music, title: "Track", music: .init(album: "Début", albumArtist: "Café"))
+        func plan(_ names: [String]) -> LibraryOrganizationPlan {
+            organize(metadata, context: ["Music"], directories: [
+                directory([], names: [artist, "Other"]), directory([artist], names: names, inode: 31),
+                directory(["Other"], names: ["DÉBUT"], inode: 32)
+            ])
+        }
+        let result = plan([album])
+        let path = try #require(result.requestedPaths.values.first)
+        #expect(result.issues.isEmpty)
+        #expect(path.joined(separator: "/").utf8.elementsEqual("\(artist)/\(album)".utf8))
+        let ambiguous = plan([album, "DÉBUT"])
+        #expect(ambiguous.requestedPaths.isEmpty)
+        #expect(ambiguous.issues.map(\.code) == ["libraryOrganization"])
     }
 
     @Test(arguments: [false, true])

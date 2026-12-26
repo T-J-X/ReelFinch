@@ -50,14 +50,17 @@ enum DestinationDiscovery {
         let access = try RootAccess(url: root)
         var directories: [DestinationDirectory] = []
         var planned: [String: PlannedDirectory] = [:]
-        var seen: Set<String> = []
+        var seen: Set<Data> = []
+        // Share a read-only lookup for siblings during this one discovery pass.
+        // Every matching component is still inspected and opened without following links.
+        var namesByParent: [String: [String: [String]]] = [:]
         for components in requestedPaths {
             if cancellation.isCancelled { throw FileSystemError.cancelled }
             guard components.allSatisfy({ validLeaf($0) && !$0.hasPrefix(".") }) else {
                 throw FileSystemError.failure("An organization folder contains an unsupported path component.")
             }
             let address = directoryAddressKey(rootID: rootID, components: components)
-            guard seen.insert(address).inserted else { continue }
+            guard seen.insert(Data(address.utf8)).inserted else { continue }
             var existing: [String] = []
             var identity = access.identity
             var parent = try access.parent([], expected: identity)
@@ -65,8 +68,14 @@ enum DestinationDiscovery {
             for component in components {
                 if cancellation.isCancelled { throw FileSystemError.cancelled }
                 try access.verifyParent(existing, expected: identity, descriptor: parent.value)
-                let names = try directoryLeaves(parent.value)
-                let matches = names.filter { equivalentLeaf($0, caseSensitive: access.caseSensitive) == equivalentLeaf(component, caseSensitive: access.caseSensitive) }
+                let key = directoryKey(identity)
+                if namesByParent[key] == nil {
+                    namesByParent[key] = Dictionary(grouping: try directoryLeaves(parent.value)) {
+                        equivalentLeaf($0, caseSensitive: access.caseSensitive)
+                    }
+                }
+                let lookup = equivalentLeaf(component, caseSensitive: access.caseSensitive)
+                let matches = namesByParent[key]?[lookup] ?? []
                 if matches.isEmpty { missing = true; break }
                 guard matches.count == 1, let actual = matches.first, actual.utf8.elementsEqual(component.utf8),
                       let information = try leafStat(actual, in: parent.value), information.st_mode & S_IFMT == S_IFDIR else {

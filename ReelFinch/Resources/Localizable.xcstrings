@@ -2813,6 +2813,16 @@
         }
       }
     },
+    "Estimated Target Path": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimated Target Path"
+          }
+        }
+      }
+    },
     "Evergreen tones.": {
       "localizations": {
         "en": {

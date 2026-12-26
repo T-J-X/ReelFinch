@@ -482,7 +482,8 @@ private struct WorkspaceComparison: View {
     var body: some View {
         FileLocationComparisonPanel(currentName: row?.currentName, newName: row?.proposedName,
             currentPath: row.map { model.currentPath(for: $0) }, newPath: row.flatMap { model.destinationPath(for: $0) },
-            unavailableReason: row?.statusKind == .needsReview ? nil : row?.status)
+            unavailableReason: row?.statusKind == .needsReview ? nil : row?.status,
+            estimatedTarget: model.destinationUsesHierarchy)
             .accessibilityIdentifier("workspaceComparison")
     }
 }

@@ -24,10 +24,10 @@ public enum LibraryOrganization {
                             categoryDirectories: [MediaKind: RenameDestination] = [:]) -> LibraryOrganizationPlan {
         var paths: [UUID: [String]] = [:]
         var issues: [PlanIssue] = []
-        var contents: [[String]: [String]] = [:]
+        var contents: [[String]: DirectoryNames] = [:]
         for directory in directories where directory.destination.rootID == root.id {
             let path = directory.destination.parentComponents
-            if contents[path] == nil { contents[path] = directory.occupantNames }
+            if contents[path] == nil { contents[path] = DirectoryNames(directory.occupantNames) }
         }
         for file in files where file.kind != .sidecar && selectedIDs.contains(file.id) {
             do {
@@ -55,8 +55,50 @@ public enum LibraryOrganization {
 
     private struct OrganizationError: Error { let message: String; init(_ message: String) { self.message = message } }
 
+    /// Local to one synchronous plan. Index only the lookups used at each parent, leaving
+    /// unrelated directories and leaf inventories untouched. Keep every original spelling.
+    private final class DirectoryNames {
+        private let names: [String]
+        init(_ names: [String]) { self.names = names }
+
+        lazy var categories = grouped(by: LibraryOrganization.categoryKind)
+        lazy var seasons = grouped(by: LibraryOrganization.seasonNumber)
+        lazy var normalized = Dictionary(grouping: names, by: LibraryOrganization.lookupKey)
+
+        private func grouped<Key: Hashable>(by key: (String) -> Key?) -> [Key: [String]] {
+            var result: [Key: [String]] = [:]
+            for name in names {
+                if let value = key(name) { result[value, default: []].append(name) }
+            }
+            return result
+        }
+
+        /// Index the catalog label as well as the title. Unknown labels still prevent
+        /// creating a second folder for the same title and year.
+        lazy var annotations: [String: [String: [String]]] = {
+            var result: [String: [String: [String]]] = [:]
+            for name in names {
+                let marker: String
+                switch name.last {
+                case "}": marker = ") {"
+                case "]": marker = ") ["
+                case ")": marker = ") ("
+                default: continue
+                }
+                // Every requested video title ends in its year. A title may itself
+                // contain brackets, so let the same annotation parser check each split.
+                for range in name.ranges(of: marker) {
+                    let title = String(name[...range.lowerBound]).precomposedStringWithCanonicalMapping
+                    guard let label = LibraryOrganization.annotation(name, expected: title) else { continue }
+                    result[LibraryOrganization.lookupKey(title), default: [:]][label, default: []].append(name)
+                }
+            }
+            return result
+        }()
+    }
+
     private static func requestedPath(metadata: MetadataSelection, root: RenameRoot,
-                                       rootPathComponents: [String], contents: [[String]: [String]],
+                                       rootPathComponents: [String], contents: [[String]: DirectoryNames],
                                        explicitCategory: RenameDestination?) throws -> [String] {
         let title = try component(metadata.title, field: metadata.kind == .episode ? "series title" : "title")
         let hierarchy: [String]
@@ -93,7 +135,7 @@ public enum LibraryOrganization {
         // or existing season evidence before treating it as a specific video library item.
         let isTitleFolder = (parentCategory == .movie || parentCategory == .episode) &&
             (selectedName.range(of: #"^.+ \([0-9]{4}\)(?: .+)?$"#, options: .regularExpression) != nil ||
-             (parentCategory == .episode && (contents[initial] ?? []).contains { seasonNumber($0) != nil }))
+             (parentCategory == .episode && contents[initial]?.seasons.isEmpty == false))
         let isTVSeason = seasonNumber(selectedName) != nil && context.dropLast(2).last.flatMap(categoryKind) == .episode
         let musicItem = parentCategory == .music || context.dropLast(2).last.flatMap(categoryKind) == .music
         if musicItem && metadata.kind != .music {
@@ -117,7 +159,7 @@ public enum LibraryOrganization {
                 throw OrganizationError("The selected destination is a different media library. Choose its parent or the correct library folder.")
             }
         } else if explicitCategory == nil {
-            let matches = (contents[[]] ?? []).filter { categoryKind($0) == metadata.kind }
+            let matches = contents[[]]?.categories[metadata.kind] ?? []
             guard matches.count <= 1 else {
                 throw OrganizationError("Several existing category folders match this media type. Select the intended category explicitly.")
             }
@@ -172,26 +214,33 @@ public enum LibraryOrganization {
 
     private static func reuseExistingNames(from selected: [String], appending requested: [String],
                                             metadata: MetadataSelection, hierarchy: [String],
-                                            contents: [[String]: [String]]) throws -> [String] {
+                                            contents: [[String]: DirectoryNames]) throws -> [String] {
         // The chooser has already bound this exact category. Resolve only its descendants.
         var result = selected
         for component in requested {
-            let names = contents[result] ?? []
-            let isTitleFolder = metadata.kind != .music && component == hierarchy[0]
-            let matches = names.filter { name in
-                if isTitleFolder { return folderMatches(name, expected: component, metadata: metadata) }
-                if metadata.kind == .episode, component == hierarchy.last, let season = seasonNumber(name) { return season == metadata.season }
-                return equivalent(name, component)
+            guard let names = contents[result] else { result.append(component); continue }
+            var matches: [String]
+            if metadata.kind == .episode, component == hierarchy.last, let season = metadata.season {
+                matches = names.seasons[season] ?? []
+            } else {
+                let key = lookupKey(component)
+                // Folding narrows candidates. Verify the original spelling and stop at ambiguity.
+                let candidates = names.normalized[key] ?? []
+                matches = Array(candidates.lazy.filter { equivalent($0, component) }.prefix(2))
+                if metadata.kind != .music, component == hierarchy[0], let annotations = names.annotations[key] {
+                    for label in catalogLabels(for: metadata) {
+                        let tagged = annotations[label] ?? []
+                        matches.append(contentsOf: tagged.lazy.filter { annotation($0, expected: component) == label }.prefix(2))
+                    }
+                    if matches.isEmpty {
+                        throw OrganizationError("An existing title-and-year folder has a different catalog identifier. Confirm the intended identity before creating another folder.")
+                    }
+                }
             }
             guard matches.count <= 1 else {
                 throw OrganizationError("Several existing folders match this destination. Select the exact intended folder before continuing.")
             }
-            let resolved = matches.first ?? component
-            if matches.isEmpty, isTitleFolder,
-               names.contains(where: { annotation($0, expected: component) != nil }) {
-                throw OrganizationError("An existing title-and-year folder has a different catalog identifier. Confirm the intended identity before creating another folder.")
-            }
-            result.append(resolved)
+            result.append(matches.first ?? component)
         }
         return result
     }
@@ -227,6 +276,9 @@ public enum LibraryOrganization {
         default: return nil
         }
     }
+    private static func lookupKey(_ name: String) -> String {
+        name.precomposedStringWithCanonicalMapping.folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
     private static func equivalent(_ left: String, _ right: String) -> Bool {
         left.precomposedStringWithCanonicalMapping.compare(right.precomposedStringWithCanonicalMapping,
             options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX")) == .orderedSame
@@ -260,13 +312,17 @@ public enum LibraryOrganization {
     private static func folderMatches(_ name: String, expected: String, metadata: MetadataSelection,
                                        allowTitleOnly: String? = nil) -> Bool {
         if equivalent(name, expected) || allowTitleOnly.map({ equivalent(name, $0) }) == true { return true }
-        guard let label = annotation(name, expected: expected), case .catalog(let identity, _) = metadata.provenance,
+        guard let label = annotation(name, expected: expected) else { return false }
+        return catalogLabels(for: metadata).contains(label)
+    }
+    private static func catalogLabels(for metadata: MetadataSelection) -> [String] {
+        guard case .catalog(let identity, _) = metadata.provenance,
               (metadata.kind == .movie && identity.kind == .movie) ||
                 (metadata.kind == .episode && [.episode, .series].contains(identity.kind)),
-              [.tmdb, .tvdb].contains(identity.provider) else { return false }
+              [.tmdb, .tvdb].contains(identity.provider) else { return [] }
         let record = metadata.kind == .episode ? (identity.seriesID ?? identity.recordID) : identity.recordID
-        guard !record.isEmpty, record.allSatisfy(\.isNumber) else { return false }
+        guard !record.isEmpty, record.allSatisfy(\.isNumber) else { return [] }
         let provider = identity.provider == .tmdb ? "tmdb" : "tvdb"
-        return label == "\(provider)-\(record)" || label == "\(provider)id-\(record)"
+        return ["\(provider)-\(record)", "\(provider)id-\(record)"]
     }
 }

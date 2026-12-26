@@ -28,6 +28,7 @@ struct LibraryRow: Identifiable, Sendable {
     let parsed: ParsedMediaName
     let metadata: MetadataSelection?
     let proposedName: String?
+    let organizedParent: [String]?
     let included: Bool
     let status: String
     let statusKind: RowStatus

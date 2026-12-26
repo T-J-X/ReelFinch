@@ -190,7 +190,7 @@ private struct LibraryRowsTable: View {
             .width(min: 160, ideal: 250)
             TableColumn("New Name") { row in
                 HStack(spacing: 6) {
-                    if let proposed = row.proposedName, proposed != row.currentName {
+                    if let proposed = row.proposedName, !proposed.utf8.elementsEqual(row.currentName.utf8) {
                         Image(systemName: "arrow.right.circle")
                             .foregroundStyle(.tint)
                             .accessibilityLabel("Will change")

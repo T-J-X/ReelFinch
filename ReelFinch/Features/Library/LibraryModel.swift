@@ -230,6 +230,7 @@ final class LibraryModel {
     var canChooseDestination: Bool { canStartWorkspaceAction && scanComplete && folderURL != nil && !includedIDs.isEmpty }
     var destinationSummary: String { destinationConfiguration?.summary ?? String(localized: "Keep Current Folders") }
     var destinationIsInPlace: Bool { destinationConfiguration == nil }
+    var destinationUsesHierarchy: Bool { destinationConfiguration?.mode == .organizedLibrary }
     var destinationFolderURL: URL? { destinationConfiguration?.folderURL }
     var destinationLayoutLabel: String {
         guard let configuration = destinationConfiguration else { return String(localized: "Rename in Place") }
@@ -255,11 +256,8 @@ final class LibraryModel {
         guard let name = row.proposedName else { return nil }
         if let configuration = destinationConfiguration {
             if configuration.mode == .organizedLibrary {
-                guard let preset = settings.namingPolicy.preset, preset == .plex || preset == .jellyfin else { return nil }
-                let selections = row.metadata.map { [row.id: $0] } ?? [:]
-                let organization = Self.organizationPlan(configuration, files: [row.snapshot], metadata: selections,
-                    included: [row.id], preset: preset, directories: configuration.directories)
-                guard organization.issues.isEmpty, let parent = organization.requestedPaths[row.id] else { return nil }
+                // The row's name and parent are computed together off the main actor.
+                guard let parent = row.organizedParent else { return nil }
                 return (parent + [name]).reduce(configuration.folderURL) { $0.appendingPathComponent($1) }.path
             }
             guard let kind = DestinationMediaKind.from(Self.batchKind(row)), let route = configuration.routes[kind] else { return nil }
@@ -738,6 +736,10 @@ final class LibraryModel {
                 included: included, roots: leases.urls, preset: policy.preset, allowFilenameHints: true)
             try Task.checkCancellation()
             guard self.generation == requestGeneration else { return }
+            if let refreshed = context.refreshedConfiguration {
+                self.destinationConfiguration = refreshed
+                self.rebuildRows()
+            }
             self.namePreview = NamePreviewModel(folderName: name, files: files, selections: metadata,
                 includedIDs: included, currentPolicy: policy, currentProfileName: profileName,
                 rootIdentity: identity, destinations: context.destinations, additionalRoots: context.additionalRoots,
@@ -849,6 +851,7 @@ final class LibraryModel {
             let issues = try await self.coordinator.preflight(roots: leases.urls, plan: plan)
             try Task.checkCancellation()
             guard self.generation == jobGeneration else { return }
+            if let refreshed = context.refreshedConfiguration { self.destinationConfiguration = refreshed }
             self.installPreview(plan, additionalIssues: issues, title: "Review Changes", isUndo: false, rootURLs: leases.urls)
         }
     }
@@ -858,6 +861,7 @@ final class LibraryModel {
         let additionalRoots: [RenameRoot]
         let occupants: [DestinationOccupant]
         let plannedDirectories: [PlannedDirectory]
+        var refreshedConfiguration: DestinationConfiguration? = nil
     }
 
     private func destinationContext(_ configuration: DestinationConfiguration?, files: [FileSnapshot],
@@ -905,8 +909,8 @@ final class LibraryModel {
                     guard configuration.root.identity.matchesObject(discovered.rootIdentity, allowDeviceChange: true) else {
                         throw AppModelError.message(String(localized: "The destination changed while resolving its folders. Choose it again."))
                     }
-                    let updatedIDs = Set(discovered.directories.map(\.id))
-                    knownDirectories.removeAll { updatedIDs.contains($0.id) }
+                    let updatedIDs = Set(discovered.directories.map { Data($0.id.utf8) })
+                    knownDirectories.removeAll { updatedIDs.contains(Data($0.id.utf8)) }
                     knownDirectories += discovered.directories
                     let directorySnapshot = knownDirectories
                     organization = try await worker.run {
@@ -925,19 +929,27 @@ final class LibraryModel {
                 throw AppModelError.message(String(localized: "The destination changed while resolving its folders. Choose it again."))
             }
             if let issue = resolved.applyEligibility { throw AppModelError.message(issue) }
-            var destinations: [UUID: RenameDestination] = [:]
-            var usedDirectories: [String: DestinationDirectory] = [:]
-            for (id, path) in organization.requestedPaths {
-                guard let target = resolved.directories.first(where: { $0.destination.parentComponents == path }) else {
-                    throw AppModelError.message(String(localized: "A destination folder could not be resolved safely. Choose the destination again."))
+            let finalPaths = organization.requestedPaths
+            let discovered = knownDirectories
+            return try await worker.run {
+                let targets = try Self.indexDirectories(resolved.directories)
+                var destinations: [UUID: RenameDestination] = [:]
+                for (id, path) in finalPaths {
+                    guard let target = targets[Self.folderKey(path)] else {
+                        throw AppModelError.message(String(localized: "A destination folder could not be resolved safely. Choose the destination again."))
+                    }
+                    destinations[id] = target.destination
                 }
-                destinations[id] = target.destination
-                usedDirectories[target.id] = target
+                // Keep the exact spelling of deeper existing folders, e.g. "Season 1".
+                // This is presentation evidence only. Every review rereads the grants.
+                let parents = discovered.filter { targets[Self.folderKey($0.destination.parentComponents)] == nil }
+                let refreshed = DestinationConfiguration(root: configuration.root, folderURL: url, routes: configuration.routes,
+                    mode: configuration.mode, directories: parents + resolved.directories)
+                return DestinationContext(destinations: destinations,
+                    additionalRoots: [RenameRoot(id: resolved.rootID, identity: resolved.rootIdentity)],
+                    occupants: resolved.directories.flatMap(\.occupants), plannedDirectories: resolved.plannedDirectories,
+                    refreshedConfiguration: refreshed)
             }
-            let occupants = usedDirectories.values.flatMap(\.occupants)
-            return DestinationContext(destinations: destinations,
-                additionalRoots: [RenameRoot(id: resolved.rootID, identity: resolved.rootIdentity)], occupants: occupants,
-                plannedDirectories: resolved.plannedDirectories)
         }
         var destinations: [UUID: RenameDestination] = [:]
         var usedDirectories: [String: DestinationDirectory] = [:]
@@ -959,6 +971,22 @@ final class LibraryModel {
         return DestinationContext(destinations: destinations,
             additionalRoots: [RenameRoot(id: inventory.rootID, identity: inventory.rootIdentity)], occupants: occupants,
             plannedDirectories: [])
+    }
+
+    /// All components come from one validated grant. Retain exact UTF-8 spellings in lookup keys.
+    private nonisolated static func folderKey(_ components: [String]) -> Data {
+        Data(components.joined(separator: "/").utf8)
+    }
+
+    private nonisolated static func indexDirectories(_ directories: [DestinationDirectory]) throws -> [Data: DestinationDirectory] {
+        var result: [Data: DestinationDirectory] = [:]
+        for directory in directories {
+            let key = folderKey(directory.destination.parentComponents)
+            guard result.updateValue(directory, forKey: key) == nil else {
+                throw AppModelError.message(String(localized: "A destination folder could not be resolved safely. Choose the destination again."))
+            }
+        }
+        return result
     }
 
     private nonisolated static func organizationPlan(_ configuration: DestinationConfiguration, files: [FileSnapshot],
@@ -1506,6 +1534,8 @@ final class LibraryModel {
             organization = Self.organizationPlan(destination, files: files, metadata: metadata,
                 included: Set(files.filter { $0.kind != .sidecar }.map(\.id)), preset: preset, directories: destination.directories)
         } else { organization = nil }
+        let existingParents = (try? indexDirectories(destination?.directories ?? [])) ?? [:]
+        let organizationIssues = Dictionary(grouping: organization?.issues ?? [], by: \.fileID)
         let groups = SidecarAssociator.groups(in: files)
         let byID = Dictionary(uniqueKeysWithValues: files.map { ($0.id, $0) })
         let attachments = Dictionary(uniqueKeysWithValues: groups.map { ($0.primaryID, $0.sidecars.compactMap { byID[$0.fileID]?.leafName }) })
@@ -1519,21 +1549,22 @@ final class LibraryModel {
             if file.kind == .sidecar { status = "Unassociated sidecar"; statusKind = .skipped }
             else if let selection {
                 do {
-                    proposed = try NamingEngine.destinationLeaf(for: file, metadata: selection, policy: policy)
-                    status = proposed == file.leafName ? "Unchanged" : "Ready"
+                    let name = try NamingEngine.destinationLeaf(for: file, metadata: selection, policy: policy)
+                    proposed = name
+                    status = name.utf8.elementsEqual(file.leafName.utf8) ? "Unchanged" : "Ready"
                     statusKind = .ready
                     if let destination {
                         if destination.mode == .organizedLibrary {
                             guard let organization else {
                                 throw AppModelError.message(String(localized: "Choose Plex or Jellyfin to organize library folders."))
                             }
-                            if let issue = organization.issues.first(where: { $0.fileID == nil || $0.fileID == file.id }) {
+                            if let issue = organizationIssues[nil]?.first ?? organizationIssues[file.id]?.first {
                                 throw AppModelError.message(issue.message)
                             }
                             guard let path = organization.requestedPaths[file.id] else {
                                 throw AppModelError.message(String(localized: "Confirm the metadata needed for this library folder."))
                             }
-                            let existing = destination.directories.first { $0.destination.parentComponents == path }
+                            let existing = existingParents[folderKey(path)]
                             if existing?.destination.parentIdentity?.matchesObject(file.parentIdentity, allowDeviceChange: true) != true {
                                 status = String(localized: "Ready to Organize")
                             }
@@ -1563,6 +1594,7 @@ final class LibraryModel {
             }
             if let error = errors[file.id] { status = error; statusKind = .conflict }
             return LibraryRow(snapshot: file, parsed: parsed, metadata: selection, proposedName: proposed,
+                organizedParent: organization?.requestedPaths[file.id],
                 included: included.contains(file.id), status: status, statusKind: statusKind,
                 sidecarNames: attachments[file.id] ?? [], providerURL: selection?.catalogURL ?? urls[file.id])
         }
