@@ -117,6 +117,8 @@ public struct OperationSummary: Identifiable, Sendable {
     public let outcomes: [EntryResult]
     public let isComplete: Bool
     public let isResolved: Bool
+    /// False for superseded, corrupt or dependent operations. Revalidated at Apply.
+    public let canReview: Bool
     public let message: String?
 }
 

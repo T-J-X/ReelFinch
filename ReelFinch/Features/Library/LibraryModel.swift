@@ -1361,8 +1361,8 @@ final class LibraryModel {
                     title: "\(operation.entries.filter { !$0.isUnchanged }.count) File Changes",
                     status: operation.isComplete ? "Completed" : (operation.isResolved ? "Recovered" : "Needs Recovery"),
                     createdAt: operation.createdAt, detail: operation.message ?? "Names and identity checks are retained in the local operation journal.",
-                    canUndo: operation.isComplete && !operation.isResolved && !operation.entries.isEmpty,
-                    needsRecovery: !operation.entries.isEmpty && !operation.isComplete && !operation.isResolved,
+                    canUndo: operation.canReview && operation.isComplete && !operation.entries.isEmpty,
+                    needsRecovery: operation.canReview && !operation.entries.isEmpty && !operation.isComplete,
                     isComplete: operation.isComplete, isResolved: operation.isResolved,
                     rows: operation.entries.map { ReviewRow($0, rootURLs: rootURLs, outcome: outcomes[$0.id], isResolved: operation.isResolved) })
             }

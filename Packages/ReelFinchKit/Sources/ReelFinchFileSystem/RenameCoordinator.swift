@@ -54,11 +54,13 @@ public actor RenameCoordinator {
         let preparation = prepared[plan.id]
         let roots = additionalRoots.merging([plan.rootID: root]) { _, primary in primary }
         return try await worker.run {
+            let history = try OperationHistory(Journal.all(directory: directory))
+            let permitted: Set<UUID>
+            do { permitted = try history.permittedOperations(for: plan, preparation: preparation) }
+            catch { return [PlanIssue(code: "staleReview", message: error.localizedDescription)] }
             let access = try OperationAccess(roots: roots, plan: plan)
-            var issues = try Preflight.check(access: access, plan: plan, allowStaging: preparation?.digest == plan.digest)
-            let journals = try Journal.all(directory: directory)
-            let permitted = preparation.map { Recovery.family(of: $0.operationID, journals: journals) } ?? []
-            if journals.contains(where: { journal in operationOverlaps(plan, journal: journal) && !journal.isComplete && !journal.isResolved && !permitted.contains(journal.operationID) }) {
+            var issues = try Preflight.check(access: access, plan: plan, allowStaging: preparation != nil)
+            if history.requiresRecovery(before: plan, permitting: permitted) {
                 issues.append(PlanIssue(code: "recoveryRequired", message: "Resolve this folder's interrupted operation in History before applying another plan."))
             }
             return issues
@@ -76,9 +78,9 @@ public actor RenameCoordinator {
         let roots = additionalRoots.merging([plan.rootID: root]) { _, primary in primary }
         let result = try await withTaskCancellationHandler {
             try await worker.run {
-                let journals = try Journal.all(directory: directory)
-                let permitted = preparation.map { Recovery.family(of: $0.operationID, journals: journals) } ?? []
-                guard !journals.contains(where: { journal in operationOverlaps(plan, journal: journal) && !journal.isComplete && !journal.isResolved && !permitted.contains(journal.operationID) }) else {
+                let history = try OperationHistory(Journal.all(directory: directory))
+                let permitted = try history.permittedOperations(for: plan, preparation: preparation)
+                guard !history.requiresRecovery(before: plan, permitting: permitted) else {
                     throw FileSystemError.failure("Resolve this folder's interrupted operation in History before applying another plan.")
                 }
                 let report = try Executor.execute(roots: roots, plan: plan, directory: directory, related: preparation?.operationID,
@@ -112,25 +114,37 @@ public actor RenameCoordinator {
         let directory = directory
         return try await worker.run {
             let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])
-            return try files.filter { $0.pathExtension == "rflog" }.map { url in
+            var readable: [JournalContents] = []
+            var summaries: [OperationSummary] = []
+            for url in files where url.pathExtension == "rflog" {
                 guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else {
                     throw FileSystemError.corruptJournal("An unrecognized history filename needs manual inspection.")
                 }
-                do {
-                    let journal = try Journal.read(directory: directory, operationID: id)
-                    return OperationSummary(id: journal.operationID, rootID: journal.header.plan!.rootID,
-                                 requiredRootIDs: requiredRoots(journal.header.plan!),
-                                 rootIdentities: rootIdentities(journal.header.plan!, fallbackRootIdentity: journal.header.rootIdentity),
-                                 createdAt: journal.header.timestamp, entries: journal.header.plan!.entries, outcomes: journal.entryResults,
-                                 isComplete: journal.isComplete, isResolved: journal.isResolved,
-                                 message: journal.records.last(where: { $0.message != nil })?.message)
-                } catch {
-                    return OperationSummary(id: id, rootID: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
-                                            requiredRootIDs: [], rootIdentities: [:], createdAt: (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast,
-                                            entries: [], outcomes: [], isComplete: false, isResolved: false,
-                                            message: "History needs manual inspection. \(error.localizedDescription) Evidence is retained; automatic Apply remains blocked.")
+                do { readable.append(try Journal.read(directory: directory, operationID: id)) }
+                catch {
+                    summaries.append(OperationSummary(id: id, rootID: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
+                        requiredRootIDs: [], rootIdentities: [:],
+                        createdAt: (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast,
+                        entries: [], outcomes: [], isComplete: false, isResolved: false, canReview: false,
+                        message: "History needs manual inspection. \(error.localizedDescription) Evidence is retained. Automatic Apply remains blocked."))
                 }
-            }.sorted { $0.createdAt > $1.createdAt }
+            }
+            let history: OperationHistory?
+            var blocked: String? = summaries.isEmpty ? nil : "Inspect the unreadable operation history before continuing."
+            do { history = try OperationHistory(readable) }
+            catch { history = nil; blocked = error.localizedDescription }
+            for journal in readable {
+                guard let plan = journal.header.plan else { continue }
+                let resolved = history?.isResolved(journal) ?? journal.isResolved
+                let reason = blocked ?? (resolved ? nil : history?.actionBlock(for: journal.operationID))
+                summaries.append(OperationSummary(id: journal.operationID, rootID: plan.rootID,
+                    requiredRootIDs: requiredRoots(plan),
+                    rootIdentities: rootIdentities(plan, fallbackRootIdentity: journal.header.rootIdentity),
+                    createdAt: journal.header.timestamp, entries: plan.entries, outcomes: journal.entryResults,
+                    isComplete: journal.isComplete, isResolved: resolved, canReview: !resolved && reason == nil,
+                    message: reason ?? journal.records.last(where: { $0.message != nil })?.message))
+            }
+            return summaries.sorted { $0.createdAt > $1.createdAt }
         }
     }
 
@@ -157,13 +171,15 @@ public actor RenameCoordinator {
         try await acquireStore()
         let directory = directory
         let result = try await worker.run {
-            let selected = try Journal.read(directory: directory, operationID: operationID)
-            guard let plan = selected.header.plan else { throw FileSystemError.corruptJournal("The recorded plan is missing.") }
+            let history = try OperationHistory(Journal.all(directory: directory))
+            guard let plan = history.journals.first(where: { $0.operationID == operationID })?.header.plan else {
+                throw FileSystemError.corruptJournal("The recorded plan is missing.")
+            }
             var roots = additionalRoots
             if let root { roots[plan.rootID] = root }
-            return try Recovery.plan(roots: roots, directory: directory, operationID: operationID, direction: direction, undo: undo)
+            return try Recovery.plan(roots: roots, history: history, operationID: operationID, direction: direction, undo: undo)
         }
-        prepared[result.0.id] = PreparedRecovery(operationID: result.1, digest: result.0.digest, restorationOperationID: result.2)
+        prepared[result.0.id] = result.1
         return result.0
     }
 
@@ -174,35 +190,4 @@ public actor RenameCoordinator {
             storeLock = try await worker.run { try StoreLock(directory: directory) }
         }
     }
-}
-
-private struct PreparedRecovery: Sendable {
-    let operationID: UUID
-    let digest: String
-    let restorationOperationID: UUID?
-}
-
-private func requiredRoots(_ plan: RenamePlan) -> [UUID] {
-    [plan.rootID] + (plan.additionalRoots ?? []).map(\.id).sorted { $0.uuidString < $1.uuidString }
-}
-
-private func rootIdentities(_ plan: RenamePlan, fallbackRootIdentity: FileIdentity?) -> [UUID: FileIdentity] {
-    var result: [UUID: FileIdentity] = [:]
-    if let identity = plan.rootIdentity ?? fallbackRootIdentity { result[plan.rootID] = identity }
-    for root in plan.additionalRoots ?? [] { result[root.id] = root.identity }
-    return result
-}
-
-/// Includes physical parents so a new grant for a destination subfolder cannot evade recovery.
-private func operationOverlaps(_ plan: RenamePlan, journal: JournalContents) -> Bool {
-    guard let previous = journal.header.plan else { return true }
-    if !Set(requiredRoots(plan)).isDisjoint(with: requiredRoots(previous)) { return true }
-    func identities(_ value: RenamePlan, fallbackRootIdentity: FileIdentity? = nil) -> [FileIdentity] {
-        [value.rootIdentity ?? fallbackRootIdentity].compactMap { $0 } + (value.additionalRoots ?? []).map(\.identity) +
-            value.entries.flatMap { [$0.source.parentIdentity, $0.destinationParentIdentity].compactMap { $0 } } +
-            (value.plannedDirectories ?? []).map(\.ancestorIdentity)
-    }
-    let previousIdentities = Set((identities(previous, fallbackRootIdentity: journal.header.rootIdentity) +
-        Array(journal.directoryIdentities.values)).map(directoryKey))
-    return identities(plan).contains { previousIdentities.contains(directoryKey($0)) }
 }
