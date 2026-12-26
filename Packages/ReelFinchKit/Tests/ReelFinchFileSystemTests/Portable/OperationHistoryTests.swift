@@ -153,6 +153,22 @@ struct OperationHistoryTests {
     }
 
     @Test
+    func unresolvedFilesStillOverlapAfterAMoveToAnUnrelatedGrant() throws {
+        let initial = try fixture.decode([fixture.header(fixture.plan())])
+        let history = try OperationHistory([initial])
+        let newRoot = UUID()
+        let folder = fixture.identity(600)
+        func fresh(_ inode: UInt64) -> RenamePlan {
+            let file = FileSnapshot(rootID: newRoot, relativeComponents: ["Elsewhere.mkv"],
+                                    identity: fixture.identity(inode, device: 9), parentIdentity: folder)
+            let entry = RenameEntry(source: file, destinationLeaf: "Proposed.mkv", groupID: file.id)
+            return RenamePlan(rootID: newRoot, rootIdentity: folder, generation: UUID(), entries: [entry])
+        }
+        #expect(history.requiresRecovery(before: fresh(42), permitting: []))
+        #expect(!history.requiresRecovery(before: fresh(43), permitting: []))
+    }
+
+    @Test
     func exactFinalAddressIsRequiredForUndoIncludingNewFolders() throws {
         let target = RenameDestination(rootID: fixture.rootID, parentComponents: ["Movies"], parentIdentity: nil)
         let plan = fixture.plan("A.mkv", "Café.mkv", directory: target)

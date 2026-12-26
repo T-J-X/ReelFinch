@@ -77,6 +77,7 @@ enum PlannedDirectories {
             try hooks?.onEvent("afterDirectoryIntent", step)
             try hooks?.onEvent("beforeMkdir", step)
             try root.verifyParent(parentComponents, expected: parentIdentity, descriptor: parent.value)
+            try journal.verifyDurablePrefix()
             guard mkdirat(parent.value, leaf, mode_t(0o755)) == 0 else {
                 throw posixFailure("Exclusive folder creation stopped without adopting an existing directory")
             }

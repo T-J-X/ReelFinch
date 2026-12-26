@@ -106,6 +106,61 @@ struct JournalSafetyTests {
         #expect(try fixture.contents("New.mkv") == "original bytes")
     }
 
+    @Test("A truncated active journal cannot authorize a move", arguments: ["afterPreflight", "afterIntent", "beforeRename"])
+    func truncatedJournalStopsTheFirstRename(checkpoint: String) async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        try fixture.write("Original.mkv", contents: "before truncation")
+        let hooks = FileSystemHooks { event, _ in
+            guard event == checkpoint else { return }
+            let logs = try FileManager.default.contentsOfDirectory(at: fixture.journals, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "rflog" }
+            guard logs.count == 1, let url = logs.first else { throw InjectedJournalFailure() }
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.truncate(atOffset: 0)
+            try handle.synchronize()
+        }
+        let engine = RenameCoordinator(journalDirectory: fixture.journals, hooks: hooks)
+        let plan = try await makePlan(engine: engine, fixture: fixture, names: ["Original.mkv": "New.mkv"])
+        let report = try await engine.execute(root: fixture.root, plan: plan)
+        #expect(!report.isComplete)
+        #expect(try fixture.names() == ["Original.mkv"])
+        #expect(try fixture.contents("Original.mkv") == "before truncation")
+        let url = fixture.journals.appendingPathComponent("\(report.operationID.uuidString).rflog")
+        #expect(try Data(contentsOf: url).isEmpty)
+        let summary = try #require(try await engine.history().first)
+        #expect(!summary.canReview && summary.entries.isEmpty)
+    }
+
+    @Test("Replacing the History directory or lock cannot detach a move from its evidence", arguments: [true, false])
+    func displacedStoreStopsTheOperation(replaceDirectory: Bool) async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        try fixture.write("Original.mkv", contents: "preserved media")
+        let displaced = fixture.directory.appendingPathComponent("displaced")
+        let hooks = FileSystemHooks { event, _ in
+            guard event == "afterPreflight" else { return }
+            if replaceDirectory {
+                try FileManager.default.moveItem(at: fixture.journals, to: displaced)
+                try FileManager.default.createDirectory(at: fixture.journals, withIntermediateDirectories: false)
+            } else {
+                let lock = fixture.journals.appendingPathComponent(".lock")
+                try FileManager.default.moveItem(at: lock, to: displaced)
+                try Data().write(to: lock, options: .withoutOverwriting)
+            }
+        }
+        let engine = RenameCoordinator(journalDirectory: fixture.journals, hooks: hooks)
+        let plan = try await makePlan(engine: engine, fixture: fixture, names: ["Original.mkv": "New.mkv"])
+        let report = try await engine.execute(root: fixture.root, plan: plan)
+        #expect(!report.isComplete && report.lastDurableSequence == 1)
+        #expect(try fixture.names() == ["Original.mkv"])
+        #expect(try fixture.contents("Original.mkv") == "preserved media")
+        await #expect(throws: FileSystemError.self) { try await engine.history() }
+        let kept = (replaceDirectory ? displaced : fixture.journals).appendingPathComponent(report.operationID.uuidString + ".rflog")
+        #expect(try !Data(contentsOf: kept).isEmpty)
+    }
+
     @Test("A second coordinator cannot own the same journal store")
     func secondStoreOwnerIsRejected() async throws {
         let fixture = try FileSystemFixture()

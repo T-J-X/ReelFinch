@@ -3,36 +3,76 @@ import Darwin
 import ReelFinchDomain
 
 final class StoreLock: Sendable {
-    let descriptor: Int32
+    private let descriptor: Int32
+    private let url: URL
+    private let identity: FileIdentity
+
     init(directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        descriptor = open(directory.appendingPathComponent(".lock").path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard descriptor >= 0 else { throw posixFailure("Cannot open history lock") }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-            close(descriptor)
-            throw FileSystemError.failure("Another ReelFinch instance owns this history store.")
+        let folder = try Descriptor(open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC))
+        let anchor = objectIdentity(try descriptorStat(folder.value), volume: "history")
+        let lock = openat(folder.value, ".lock", O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0o600)
+        guard lock >= 0 else { throw posixFailure("Cannot open history lock") }
+        do {
+            let info = try descriptorStat(lock)
+            guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else {
+                throw FileSystemError.failure("The history lock must be an ordinary file without additional links.")
+            }
+            guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+                throw FileSystemError.failure("Another ReelFinch instance owns this history store.")
+            }
+        } catch {
+            close(lock)
+            throw error
+        }
+        descriptor = lock
+        identity = anchor
+        url = directory
+    }
+
+    /// A lock on a displaced inode cannot protect the store at the configured path.
+    func openDirectory() throws -> Descriptor {
+        let folder = try Descriptor(open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC))
+        try verify(folder.value)
+        return folder
+    }
+
+    func verify(_ folder: Int32) throws {
+        var configured = stat()
+        let held = try descriptorStat(descriptor)
+        guard lstat(url.path, &configured) == 0, configured.st_mode & S_IFMT == S_IFDIR,
+              identity.matchesObject(objectIdentity(configured, volume: "history")),
+              identity.matchesObject(objectIdentity(try descriptorStat(folder), volume: "history")),
+              held.st_nlink == 1, let named = try leafStat(".lock", in: folder),
+              named.st_mode & S_IFMT == S_IFREG, named.st_nlink == 1,
+              objectIdentity(held, volume: "history").matchesObject(objectIdentity(named, volume: "history")) else {
+            throw FileSystemError.failure("The History directory or its lock changed. Verify the original history store before continuing.")
         }
     }
+
     deinit { flock(descriptor, LOCK_UN); close(descriptor) }
 }
 
 final class Journal {
+    private let store: StoreLock
     let descriptor: Descriptor
     let directory: Descriptor
     let operationID: UUID
     private(set) var sequence: Int
     private var byteCount: Int
+    private var durableIdentity: FileIdentity
     private var finalName: String { operationID.uuidString + ".rflog" }
     private var pendingName: String { operationID.uuidString + ".pending" }
     private(set) var schema: Int
     let hooks: FileSystemHooks?
 
-    init(directoryURL: URL, operationID: UUID, existing: JournalContents? = nil, hooks: FileSystemHooks? = nil,
+    init(store: StoreLock, operationID: UUID, existing: JournalContents? = nil, hooks: FileSystemHooks? = nil,
          schema: Int = 1) throws {
         self.operationID = operationID; self.hooks = hooks
         self.schema = existing?.header.schema ?? schema
-        directory = try Descriptor(open(directoryURL.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC))
+        self.store = store
+        directory = try store.openDirectory()
         // Never expose an empty or partially written header as an operation. A
         // failed unpublished attempt is retained privately and cannot authorize a move.
         let name = operationID.uuidString + (existing == nil ? ".pending" : ".rflog")
@@ -40,14 +80,18 @@ final class Journal {
         descriptor = try Descriptor(openat(directory.value, name, flags, 0o600))
         sequence = existing?.records.last?.sequence ?? 0
         byteCount = existing?.validBytes ?? 0
+        durableIdentity = try Self.historyIdentity(descriptorStat(descriptor.value))
         if let existing {
-            let current = try Self.historyIdentity(descriptorStat(descriptor.value))
+            let current = durableIdentity
             guard existing.operationID == operationID, current == existing.storageIdentity,
                   current.size >= UInt64(existing.validBytes) else {
                 throw FileSystemError.corruptJournal("The operation history changed before it could be updated.")
             }
-            if current.size > UInt64(existing.validBytes), ftruncate(descriptor.value, off_t(existing.validBytes)) != 0 {
-                throw posixFailure("Cannot remove incomplete journal tail")
+            if current.size > UInt64(existing.validBytes) {
+                guard ftruncate(descriptor.value, off_t(existing.validBytes)) == 0 else {
+                    throw posixFailure("Cannot remove incomplete journal tail")
+                }
+                durableIdentity = try Self.historyIdentity(descriptorStat(descriptor.value))
             }
         }
     }
@@ -92,6 +136,7 @@ final class Journal {
         guard frame.count <= 512 * 1024 * 1024 - byteCount else {
             throw FileSystemError.failure("The operation reached its history size limit. Review the recorded steps in History.")
         }
+        try verifyDurablePrefix()
         try frame.withUnsafeBytes { bytes in
             var offset = 0
             while offset < bytes.count {
@@ -106,13 +151,13 @@ final class Journal {
         if kind == "directoryOutcome" { try hooks?.onEvent("afterDirectoryOutcomeWrite", sequence + 1) }
         try synchronize(descriptor.value, description: "operation history")
         if kind == "header" {
-            try verifyName(pendingName)
+            _ = try verifiedIdentity(at: pendingName, expectedSize: byteCount + frame.count)
             guard renameatx_np(directory.value, pendingName, directory.value, finalName, UInt32(RENAME_EXCL)) == 0 else {
                 throw posixFailure("Cannot publish operation history without replacing another record")
             }
             try synchronize(directory.value, description: "history directory", full: false)
         }
-        try verifyName(finalName)
+        durableIdentity = try verifiedIdentity(at: finalName, expectedSize: byteCount + frame.count)
         byteCount += frame.count
         sequence += 1
         if kind == "header" { try hooks?.onEvent("afterHeaderFlush", sequence) }
@@ -128,12 +173,23 @@ final class Journal {
         return objectIdentity(info, volume: "history")
     }
 
-    private func verifyName(_ name: String) throws {
+    /// Comparing two current stats is insufficient if the open journal was
+    /// truncated in place. Bind each append and dependent mutation to the last flush.
+    func verifyDurablePrefix() throws {
+        let name = sequence == 0 ? pendingName : finalName
+        guard try verifiedIdentity(at: name, expectedSize: byteCount) == durableIdentity else {
+            throw FileSystemError.corruptJournal("Operation history was modified after its last verified write.")
+        }
+    }
+
+    private func verifiedIdentity(at name: String, expectedSize: Int) throws -> FileIdentity {
+        try store.verify(directory.value)
         let held = try Self.historyIdentity(descriptorStat(descriptor.value))
-        guard let info = try leafStat(name, in: directory.value),
+        guard held.size == UInt64(expectedSize), let info = try leafStat(name, in: directory.value),
               try Self.historyIdentity(info) == held else {
             throw FileSystemError.corruptJournal("An operation history file moved or changed. Its evidence has been retained.")
         }
+        return held
     }
 
     static func read(directory: URL, operationID: UUID) throws -> JournalContents {

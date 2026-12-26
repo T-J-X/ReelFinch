@@ -3,14 +3,14 @@ import Darwin
 import ReelFinchDomain
 
 enum Executor {
-    static func execute(roots: [UUID: URL], plan: RenamePlan, directory: URL, related: UUID?, restorationOperationID: UUID?,
+    static func execute(roots: [UUID: URL], plan: RenamePlan, store: StoreLock, related: UUID?, restorationOperationID: UUID?,
                         cancellation: FileOperationCancellation, hooks: FileSystemHooks?) throws -> ExecutionReport {
         let access = try OperationAccess(roots: roots, plan: plan)
         let issues = try Preflight.check(access: access, plan: plan, allowStaging: related != nil)
         guard issues.isEmpty else { throw FileSystemError.blocked(issues) }
         if cancellation.isCancelled { throw FileSystemError.cancelled }
         let operationID = UUID()
-        let journal = try Journal(directoryURL: directory, operationID: operationID, hooks: hooks)
+        let journal = try Journal(store: store, operationID: operationID, hooks: hooks)
         try journal.append(kind: "header", plan: plan, rootIdentity: access.primary.identity, related: related,
                            restorationOperationID: restorationOperationID)
         var results = Dictionary(uniqueKeysWithValues: plan.entries.map {
@@ -19,6 +19,7 @@ enum Executor {
         var step = 0
         var touched: Set<UUID> = []
         var failure: String?
+        var completed = false
         do {
             try hooks?.onEvent("afterPreflight", 0)
             let directoryIdentities = try PlannedDirectories.create(access: access, plan: plan, journal: journal,
@@ -69,6 +70,7 @@ enum Executor {
             if failure == nil {
                 try hooks?.onEvent("beforeComplete", step)
                 try journal.append(kind: "complete")
+                completed = true
                 try hooks?.onEvent("afterComplete", step)
             } else {
                 try journal.append(kind: "stopped", message: failure)
@@ -81,14 +83,8 @@ enum Executor {
             // Do not append after an uncertain write/flush: it could turn a torn tail into interior corruption.
             // The last verified record and actual namespace are sufficient for restart reconciliation.
         }
-        let isComplete = failure == nil
-        if isComplete, let related {
-            let previous = try Journal.read(directory: directory, operationID: related)
-            let previousJournal = try Journal(directoryURL: directory, operationID: related, existing: previous)
-            try previousJournal.append(kind: "resolved", related: operationID)
-        }
         return ExecutionReport(operationID: operationID, entries: plan.entries.compactMap { results[$0.id] },
-                               lastDurableSequence: journal.sequence, isComplete: isComplete, message: failure)
+                               lastDurableSequence: journal.sequence, isComplete: completed, message: failure)
     }
 
     private static func move(item: HeldEntry, from: String, to: String, toParent: HeldDirectory,
@@ -102,9 +98,12 @@ enum Executor {
         try hooks?.onEvent("afterIntent", step)
         // The durable intent can take time to flush. Recheck both reviewed parents and the
         // named and open source afterwards. RENAME_EXCL and postchecks still cover later races.
-        try beforeStaging()
-        try item.verifyBeforeMoving(from: from)
         try hooks?.onEvent("beforeRename", step)
+        try beforeStaging()
+        try journal.verifyDurablePrefix()
+        try item.verifyBeforeMoving(from: from)
+        // Test only the unavoidable interval between the final check and the syscall.
+        try hooks?.onEvent("atRenameSyscall", step)
         guard renameatx_np(fromParent.descriptor.value, from, toParent.descriptor.value, to, UInt32(RENAME_EXCL)) == 0 else {
             throw posixFailure("Exclusive move stopped without replacing a destination")
         }

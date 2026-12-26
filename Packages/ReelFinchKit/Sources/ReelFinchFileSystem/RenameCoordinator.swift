@@ -70,7 +70,7 @@ public actor RenameCoordinator {
     public func execute(root: URL, plan: RenamePlan, cancellation: FileOperationCancellation = FileOperationCancellation(),
                         additionalRoots: [UUID: URL] = [:]) async throws -> ExecutionReport {
         try begin(); defer { busy = false }
-        try await acquireStore()
+        let store = try await acquireStore()
         let directory = directory
         let hooks = hooks
         let preparation = prepared[plan.id]
@@ -83,16 +83,28 @@ public actor RenameCoordinator {
                 guard !history.requiresRecovery(before: plan, permitting: permitted) else {
                     throw FileSystemError.failure("Resolve this folder's interrupted operation in History before applying another plan.")
                 }
-                let report = try Executor.execute(roots: roots, plan: plan, directory: directory, related: preparation?.operationID,
+                let report = try Executor.execute(roots: roots, plan: plan, store: store, related: preparation?.operationID,
                                                   restorationOperationID: preparation?.restorationOperationID,
                                                   cancellation: cancellation, hooks: hooks)
-                if report.isComplete, preparation != nil {
-                    for id in permitted where id != preparation?.operationID {
-                        let prior = try Journal.read(directory: directory, operationID: id)
-                        if !prior.isResolved {
-                            let journal = try Journal(directoryURL: directory, operationID: id, existing: prior)
+                if report.isComplete, report.message == nil, let preparation {
+                    // A durable child already resolves its ancestors. A failed
+                    // compatibility marker must not erase a completed result or
+                    // prevent the app from refreshing its inventory and History.
+                    let prior = history.journals.filter { permitted.contains($0.operationID) && !$0.isResolved }
+                    let ordered = prior.sorted { lhs, rhs in
+                        if lhs.operationID == preparation.operationID { return rhs.operationID != preparation.operationID }
+                        if rhs.operationID == preparation.operationID { return false }
+                        return lhs.header.timestamp > rhs.header.timestamp
+                    }
+                    do {
+                        for record in ordered {
+                            let journal = try Journal(store: store, operationID: record.operationID, existing: record)
                             try journal.append(kind: "resolved", related: report.operationID)
                         }
+                    } catch {
+                        return ExecutionReport(operationID: report.operationID, entries: report.entries,
+                            lastDurableSequence: report.lastDurableSequence, isComplete: true,
+                            message: "The file changes completed. An earlier History entry could not be updated. \(error.localizedDescription)")
                     }
                 }
                 return report
@@ -184,10 +196,16 @@ public actor RenameCoordinator {
     }
 
     private func begin() throws { guard !busy else { throw FileSystemError.busy }; busy = true }
-    private func acquireStore() async throws {
-        if storeLock == nil {
-            let directory = directory
-            storeLock = try await worker.run { try StoreLock(directory: directory) }
+    @discardableResult
+    private func acquireStore() async throws -> StoreLock {
+        let directory = directory
+        let current = storeLock
+        let verified = try await worker.run {
+            let lock = try current ?? StoreLock(directory: directory)
+            _ = try lock.openDirectory()
+            return lock
         }
+        storeLock = verified
+        return verified
     }
 }

@@ -327,7 +327,7 @@ struct RenameExecutionTests {
     }
 
     @Test("Substitution during the intent flush or at the syscall is detected and preserves available bytes",
-          arguments: ["afterIntent", "beforeRename"])
+          arguments: ["afterIntent", "beforeRename", "atRenameSyscall"])
     func sourceSubstitutionIsDetected(_ boundary: String) async throws {
         let fixture = try FileSystemFixture()
         defer { fixture.remove() }
@@ -349,8 +349,8 @@ struct RenameExecutionTests {
         let others = try fixture.names().filter { $0 != "External saved.mkv" }
         #expect(others.count == 1)
         let substituted = try #require(others.first)
-        if boundary == "afterIntent" { #expect(substituted == "Original.mkv") }
-        else { #expect(substituted.hasPrefix(".reelfinch-")) }
+        if boundary == "atRenameSyscall" { #expect(substituted.hasPrefix(".reelfinch-")) }
+        else { #expect(substituted == "Original.mkv") }
         #expect(try fixture.contents(substituted) == "externally substituted bytes")
         let recovery = try await engine.recoveryPlan(root: fixture.root, operationID: report.operationID, direction: .continueRenaming)
         #expect(!recovery.issues.isEmpty)

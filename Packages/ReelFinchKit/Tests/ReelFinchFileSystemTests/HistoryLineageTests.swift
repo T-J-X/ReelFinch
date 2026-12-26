@@ -58,7 +58,7 @@ struct HistoryLineageTests {
         let before = try Data(contentsOf: parentLog)
         let resume = try await engine.recoveryPlan(root: fixture.root, operationID: parent, direction: .continueRenaming)
         let child = try await engine.execute(root: fixture.root, plan: resume)
-        try #require(child.message == "Injected afterComplete")
+        try #require(child.isComplete && child.message == "Injected afterComplete")
         let history = try await engine.history()
         let previous = try #require(history.first { $0.id == parent })
         let latest = try #require(history.first { $0.id == child.operationID })
@@ -69,6 +69,41 @@ struct HistoryLineageTests {
         try #require(try await engine.preflight(root: fixture.root, plan: next).isEmpty)
         #expect(try await engine.execute(root: fixture.root, plan: next).isComplete)
         #expect(try fixture.contents("C.mkv") == "original video")
+    }
+
+    @Test("A changed parent log cannot turn a completed child into a reported media failure")
+    func aMissingResolutionMarkerOnlyAddsAWarning() async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        try fixture.write("A.mkv", contents: "original video")
+        let id = Mutex<UUID?>(nil)
+        let hooks = FileSystemHooks { event, _ in
+            let parent = id.withLock { $0 }
+            if event == "beforeIntent", parent == nil { throw FileSystemError.failure("Stop before moving") }
+            guard event == "afterComplete", let parent else { return }
+            let url = fixture.journals.appendingPathComponent(parent.uuidString + ".rflog")
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data([1]))
+            try handle.synchronize()
+        }
+        let engine = RenameCoordinator(journalDirectory: fixture.journals, hooks: hooks)
+        let plan = try await makePlan(engine: engine, fixture: fixture, names: ["A.mkv": "B.mkv"])
+        let first = try await engine.execute(root: fixture.root, plan: plan)
+        try #require(!first.isComplete)
+        id.withLock { $0 = first.operationID }
+        let url = fixture.journals.appendingPathComponent(first.operationID.uuidString + ".rflog")
+        let before = try Data(contentsOf: url)
+        let next = try await engine.recoveryPlan(root: fixture.root, operationID: first.operationID, direction: .continueRenaming)
+        let result = try await engine.execute(root: fixture.root, plan: next)
+        #expect(result.isComplete && result.message?.contains("earlier History entry") == true)
+        #expect(result.entries.map(\.outcome) == [.completed])
+        #expect(try fixture.contents("B.mkv") == "original video")
+        #expect(try Data(contentsOf: url) == before + Data([1]))
+        let history = try await engine.history()
+        #expect(history.first { $0.id == first.operationID }?.isResolved == true)
+        #expect(history.first { $0.id == result.operationID }?.canReview == true)
     }
 
     @Test("Independent operations returning to the same filename still supersede an older Undo across grants")

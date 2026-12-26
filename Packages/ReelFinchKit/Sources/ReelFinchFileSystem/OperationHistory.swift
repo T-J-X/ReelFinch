@@ -215,14 +215,21 @@ func rootIdentities(_ plan: RenamePlan, fallbackRootIdentity: FileIdentity?) -> 
     return result
 }
 
-/// Includes physical parents so a new grant for a destination subfolder cannot evade recovery.
+/// Bind unresolved work to the grants, physical parents and individual media objects.
+/// Moving a reviewed source to another grant cannot evade a pending recovery.
 private func operationOverlaps(_ plan: RenamePlan, journal: JournalContents) -> Bool {
     guard let previous = journal.header.plan else { return true }
     if !Set(requiredRoots(plan)).isDisjoint(with: requiredRoots(previous)) { return true }
     func identities(_ value: RenamePlan, fallbackRootIdentity: FileIdentity? = nil) -> [FileIdentity] {
-        [value.rootIdentity ?? fallbackRootIdentity].compactMap { $0 } + (value.additionalRoots ?? []).map(\.identity) +
-            value.entries.flatMap { [$0.source.parentIdentity, $0.destinationParentIdentity].compactMap { $0 } } +
-            (value.plannedDirectories ?? []).map(\.ancestorIdentity)
+        var identities = [value.rootIdentity ?? fallbackRootIdentity].compactMap { $0 }
+        identities.append(contentsOf: (value.additionalRoots ?? []).map(\.identity))
+        identities.append(contentsOf: (value.plannedDirectories ?? []).map(\.ancestorIdentity))
+        for entry in value.entries {
+            identities.append(entry.source.identity)
+            identities.append(entry.source.parentIdentity)
+            if let destination = entry.destinationParentIdentity { identities.append(destination) }
+        }
+        return identities
     }
     let previousIdentities = Set((identities(previous, fallbackRootIdentity: journal.header.rootIdentity) +
         Array(journal.directoryIdentities.values)).map(directoryKey))
