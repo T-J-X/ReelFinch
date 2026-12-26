@@ -326,6 +326,75 @@ final class AcceptanceCompletionUITests: XCTestCase {
         try fixture.assertUnchanged()
     }
 
+    func testDualRailKeepsDuplicateSourcesPairedThroughNavigationEditsAndReview() throws {
+        let fixture = try DuplicateBasenameFixture(fileExtension: "mkv")
+        defer { fixture.remove() }
+        let app = launch()
+        defer { app.terminate() }
+        importFolder(fixture.root, in: app, expectedCount: 2)
+
+        // Both labels are clip.mkv. Bind the controls to the file identities discovered
+        // in the standard table before changing layouts, regardless of sort order.
+        let first = fixture.mediaURLs[0]
+        let second = fixture.mediaURLs[1]
+        let rowIDs = try discoverWorkspaceRows(by: [first.path, second.path], in: app)
+        let firstToggle = try XCTUnwrap(rowIDs[first.path])
+        let firstID = String(firstToggle.dropFirst("include-".count))
+        let secondID = String(try XCTUnwrap(rowIDs[second.path]).dropFirst("include-".count))
+        let firstRow = element("libraryTable", in: app).outlineRows
+            .containing(.checkBox, identifier: firstToggle).firstMatch
+        clickRow(firstRow)
+        requireExactText(first.path, on: element("workspaceComparison", in: app).staticTexts["currentComparisonPath"])
+        selectSegment("Dual Rail", in: "libraryLayoutMode", app: app)
+        assertDualRailPair(first, id: firstID, proposal: nil, in: app)
+
+        let previous = element("bridgePreviousFile", in: app)
+        let next = element("bridgeNextFile", in: app)
+        XCTAssertTrue(previous.waitForExistence(timeout: 5))
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(previous.isEnabled, next.isEnabled)
+        let toSecond = next.isEnabled ? next : previous
+        let toFirst = next.isEnabled ? previous : next
+
+        editDualRailFile(first, id: firstID, title: "North Harbor", year: "2024", in: app)
+        assertDualRailPair(first, id: firstID, proposal: "North Harbor (2024).mkv", in: app)
+        waitUntilEnabled(toSecond)
+        toSecond.click()
+        assertDualRailPair(second, id: secondID, proposal: nil, in: app)
+        waitUntilEnabled(toSecond, false)
+        editDualRailFile(second, id: secondID, title: "South Harbor", year: "2025", in: app)
+        assertDualRailPair(second, id: secondID, proposal: "South Harbor (2025).mkv", in: app)
+
+        waitUntilEnabled(toFirst)
+        toFirst.click()
+        assertDualRailPair(first, id: firstID, proposal: "North Harbor (2024).mkv", in: app)
+        editDualRailFile(first, id: firstID, title: "North Pier", year: "2024", in: app)
+        assertDualRailPair(first, id: firstID, proposal: "North Pier (2024).mkv", in: app)
+        waitUntilEnabled(toSecond)
+        toSecond.click()
+        assertDualRailPair(second, id: secondID, proposal: "South Harbor (2025).mkv", in: app)
+
+        // The match sheet must start from this file's saved title. Close without searching.
+        let match = element("bridgeChooseMatch-\(secondID)", in: app)
+        waitUntilEnabled(match)
+        waitUntilHittable(match)
+        match.click()
+        let query = app.textFields["candidateSearch"]
+        waitForValue("South Harbor", on: query)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(query.waitForNonExistence(timeout: 5))
+        assertDualRailPair(second, id: secondID, proposal: "South Harbor (2025).mkv", in: app)
+        try fixture.assertUnchanged()
+
+        openReview(in: app)
+        try assertDuplicateReview(fixture, proposedNames: [
+            "North Pier (2024).mkv", "South Harbor (2025).mkv"
+        ], in: app)
+        app.buttons["reviewBack"].click()
+        XCTAssertTrue(element("renameFiles", in: app).waitForNonExistence(timeout: 5))
+        try fixture.assertUnchanged()
+    }
+
     func testDuplicateBasenameBatchMusicCorrectionsKeepExactSourcePathsAndReviewBindings() throws {
         let fixture = try DuplicateBasenameFixture(fileExtension: "flac")
         defer { fixture.remove() }
@@ -645,6 +714,32 @@ final class AcceptanceCompletionUITests: XCTestCase {
             }
             replaceText(app.textFields[identifier], with: value)
         }
+    }
+
+    private func assertDualRailPair(_ source: URL, id: String, proposal: String?, in app: XCUIApplication) {
+        let comparison = element("workspaceComparison", in: app)
+        requireExactText(source.path, on: comparison.staticTexts["currentComparisonPath"])
+        requireExactText(source.lastPathComponent, on: element("bridgeSource-\(id)", in: app))
+        requireExactText(proposal ?? "No Proposal", on: element("bridgeProposal-\(id)", in: app))
+        waitForValue("1", on: element("bridgeInclude-\(id)", in: app))
+        if let proposal {
+            requireExactText(proposal, on: comparison.staticTexts["newComparisonName"])
+            let destination = source.deletingLastPathComponent().appending(path: proposal)
+            requireExactText(destination.path, on: comparison.staticTexts["newComparisonPath"])
+        }
+    }
+
+    private func editDualRailFile(_ source: URL, id: String, title: String, year: String, in app: XCUIApplication) {
+        let edit = element("editRow-\(id)", in: app)
+        waitUntilEnabled(edit)
+        waitUntilHittable(edit)
+        edit.click()
+        fillIdentified([("manualTitle", title), ("manualYear", year)],
+                       sourcePath: source.path, sourceIdentifier: "manualSourcePath", in: app)
+        let save = element("saveMetadata", in: app)
+        waitUntilEnabled(save)
+        save.click()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
     }
 
     private func assertDuplicateReview(_ fixture: DuplicateBasenameFixture, proposedNames: [String],

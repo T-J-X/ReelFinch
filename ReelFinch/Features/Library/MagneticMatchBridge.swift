@@ -59,106 +59,25 @@ struct AdaptiveGlassContainer<Content: View>: View {
 
 @MainActor
 struct MagneticMatchBridgeView: View {
-    @Bindable var model: LibraryModel
+    let model: LibraryModel
     @Binding var editingRow: LibraryRow?
     @Binding var candidateRow: LibraryRow?
-    
-    @State private var pinnedRowIDs: Set<UUID> = []
-    @State private var manualProposalOffsets: [UUID: String] = [:]
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(model: LibraryModel, editingRow: Binding<LibraryRow?>, candidateRow: Binding<LibraryRow?>) {
-        self.model = model
-        self._editingRow = editingRow
-        self._candidateRow = candidateRow
-    }
-
-    public var body: some View {
-        VStack(spacing: 0) {
-            bridgeHeader
-            Divider()
-            bridgeList
-        }
-        .accessibilityIdentifier("magneticMatchBridge")
-    }
-
-    // MARK: - Header Controls
-
-    private var bridgeHeader: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 6) {
-                Image(systemName: "folder")
-                    .foregroundStyle(.secondary)
-                Text("Source Media Files")
-                    .font(.headline)
-                Text("(\(model.visibleRows.count))")
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
+    var body: some View {
+        ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                BridgeNavigation(model: model, proxy: proxy)
+                Divider()
+                bridgeList
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            // Central Tactile Alignment Stepper Pill
-            AdaptiveGlassContainer(spacing: 6) {
-                HStack(spacing: 6) {
-                    Button(action: { shiftUnpinnedProposals(offset: -1) }) {
-                        Image(systemName: "chevron.up")
-                            .font(.caption.bold())
-                            .frame(width: 24, height: 24)
-                    }
-                    .buttonStyle(.plain)
-                    .adaptiveGlass(in: Circle(), interactive: true)
-                    .help("Shift unpinned proposals up (Offset -1)")
-                    .accessibilityLabel("Shift proposals up")
-                    .accessibilityIdentifier("shiftProposalsUp")
-
-                    Text("Align")
-                        .font(.caption.bold())
-                        .padding(.horizontal, 4)
-
-                    Button(action: { shiftUnpinnedProposals(offset: 1) }) {
-                        Image(systemName: "chevron.down")
-                            .font(.caption.bold())
-                            .frame(width: 24, height: 24)
-                    }
-                    .buttonStyle(.plain)
-                    .adaptiveGlass(in: Circle(), interactive: true)
-                    .help("Shift unpinned proposals down (Offset +1)")
-                    .accessibilityLabel("Shift proposals down")
-                    .accessibilityIdentifier("shiftProposalsDown")
-
-                    if !pinnedRowIDs.isEmpty {
-                        Divider()
-                            .frame(height: 14)
-                        Button("Unpin All") {
-                            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.25)) {
-                                pinnedRowIDs.removeAll()
-                            }
-                        }
-                        .font(.caption2)
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .adaptiveGlass(in: Capsule(), tint: .orange.opacity(0.15), interactive: true)
-                        .help("Clear all pinned row anchors")
-                        .accessibilityIdentifier("unpinAllRows")
-                    }
+            .onAppear {
+                if model.selection.count == 1, let id = model.selection.first {
+                    proxy.scrollTo(id, anchor: .center)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .adaptiveGlass(in: Capsule())
             }
-
-            HStack(spacing: 6) {
-                Text("Proposed Target Names")
-                    .font(.headline)
-                Image(systemName: "arrow.right.circle")
-                    .foregroundStyle(.tint)
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.bar)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("magneticMatchBridge")
     }
 
     // MARK: - Paired Dual Rail List
@@ -168,20 +87,18 @@ struct MagneticMatchBridgeView: View {
             LazyVStack(spacing: 4) {
                 ForEach(model.visibleRows) { row in
                     HStack(spacing: 8) {
-                        // Left Column: Source Media File
                         sourceRowCard(for: row)
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                        // Center Rail: Pin Toggle & Status Indicator
                         centerRailControls(for: row)
                             .frame(width: 60)
 
-                        // Right Column: Target Proposal
                         targetRowCard(for: row)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 2)
+                    .id(row.id)
                 }
             }
             .padding(.vertical, 6)
@@ -192,17 +109,37 @@ struct MagneticMatchBridgeView: View {
 
     private func sourceRowCard(for row: LibraryRow) -> some View {
         HStack(spacing: 8) {
-            Toggle(isOn: Binding(
+            Toggle("Include \(row.currentName)", isOn: Binding(
                 get: { row.included },
                 set: { model.setIncluded(row.id, $0) }
-            )) {
-                EmptyView()
-            }
+            ))
             .labelsHidden()
             .controlSize(.small)
-            .disabled(model.isBusy || row.statusKind == .skipped)
+            .disabled(!model.canStartWorkspaceAction || row.statusKind == .skipped)
+            .help("Checked files enter the review. Selecting a row only shows its details.")
             .accessibilityIdentifier("bridgeInclude-\(row.id.uuidString)")
 
+            Button { model.selection = [row.id] } label: {
+                sourceLabel(for: row)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(model.currentPath(for: row))
+            .accessibilityLabel(row.currentName)
+            .accessibilityValue(row.relativeFolder)
+            .accessibilityAddTraits(model.selection.contains(row.id) ? .isSelected : [])
+            .accessibilityIdentifier("bridgeSource-\(row.id.uuidString)")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(
+            Color.secondary.opacity(model.selection.contains(row.id) ? 0.08 : 0.03),
+            in: RoundedRectangle(cornerRadius: 8)
+        )
+    }
+
+    private func sourceLabel(for row: LibraryRow) -> some View {
+        HStack(spacing: 8) {
             Image(systemName: row.mediaSymbol)
                 .foregroundStyle(row.isMusic ? Color.purple : Color.accentColor)
                 .font(.body)
@@ -218,7 +155,13 @@ struct MagneticMatchBridgeView: View {
                     Text(row.kindLabel)
                         .font(.caption2.bold())
                         .foregroundStyle(.secondary)
-                    if let ext = row.currentName.split(separator: ".").last {
+                    if !row.relativeFolder.isEmpty {
+                        Text(row.relativeFolder)
+                            .font(.caption2.monospaced())
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .foregroundStyle(.secondary)
+                    } else if let ext = row.currentName.split(separator: ".").last {
                         Text(String(ext).uppercased())
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                             .padding(.horizontal, 4)
@@ -230,44 +173,37 @@ struct MagneticMatchBridgeView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            Color.secondary.opacity(model.selection.contains(row.id) ? 0.08 : 0.03),
-            in: RoundedRectangle(cornerRadius: 8)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            model.selection = [row.id]
-        }
     }
 
     private func centerRailControls(for row: LibraryRow) -> some View {
-        let isPinned = pinnedRowIDs.contains(row.id)
-        return HStack(spacing: 6) {
-            Button(action: { togglePin(for: row.id) }) {
-                Image(systemName: isPinned ? "pin.fill" : "pin")
-                    .font(.caption2)
-                    .foregroundStyle(isPinned ? Color.orange : Color.secondary)
-                    .frame(width: 22, height: 22)
+        HStack(spacing: 6) {
+            Button {
+                guard let current = selectForEditing(row) else { return }
+                candidateRow = current
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .frame(width: 24, height: 24)
             }
             .buttonStyle(.plain)
-            .adaptiveGlass(in: Circle(), tint: isPinned ? .orange.opacity(0.2) : nil, interactive: true)
-            .help(isPinned ? "Pinned: Proposal alignment is locked" : "Click to pin alignment anchor")
-            .accessibilityIdentifier("pinRow-\(row.id.uuidString)")
+            .adaptiveGlass(in: Circle(), interactive: true)
+            .disabled(!model.canStartWorkspaceAction || row.statusKind == .skipped)
+            .help("Choose Match…")
+            .accessibilityLabel("Choose Match…")
+            .accessibilityValue(row.currentName)
+            .accessibilityIdentifier("bridgeChooseMatch-\(row.id.uuidString)")
 
             Image(systemName: row.statusKind.symbol)
                 .font(.caption)
                 .foregroundStyle(row.statusKind == .conflict ? Color.orange : (row.statusKind == .ready ? Color.green : Color.secondary))
                 .help(row.status)
+                .accessibilityLabel(row.status)
         }
     }
 
     private func targetRowCard(for row: LibraryRow) -> some View {
-        let proposed = manualProposalOffsets[row.id] ?? row.proposedName
-        let isChanged = proposed != nil && proposed != row.currentName
-        return HStack(spacing: 8) {
-            if let proposedName = proposed {
+        HStack(spacing: 8) {
+            if let proposedName = row.proposedName {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.right.circle.fill")
@@ -277,7 +213,9 @@ struct MagneticMatchBridgeView: View {
                             .font(.system(.body, design: .monospaced))
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .foregroundStyle(isChanged ? Color.primary : Color.secondary)
+                            .foregroundStyle(proposedName.utf8.elementsEqual(row.currentName.utf8) ? Color.secondary : Color.primary)
+                            .help(proposedName)
+                            .accessibilityIdentifier("bridgeProposal-\(row.id.uuidString)")
                     }
 
                     HStack(spacing: 4) {
@@ -300,7 +238,7 @@ struct MagneticMatchBridgeView: View {
                                     .foregroundStyle(.secondary)
                             }
                         } else {
-                            if let season = row.metadata?.season ?? row.parsed.season {
+                            if let season = row.season {
                                 Text(season > 999 ? "Season \(season)" : String(format: "S%02d", season))
                                     .font(.system(size: 9, weight: .semibold, design: .monospaced))
                                     .padding(.horizontal, 4)
@@ -308,8 +246,8 @@ struct MagneticMatchBridgeView: View {
                                     .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 3))
                                     .foregroundStyle(Color.accentColor)
                             }
-                            if let edition = row.metadata?.edition ?? row.parsed.edition, !edition.isEmpty {
-                                Text(edition)
+                            if !row.edition.isEmpty {
+                                Text(row.edition)
                                     .font(.system(size: 9, weight: .medium))
                                     .lineLimit(1)
                                     .padding(.horizontal, 4)
@@ -321,28 +259,32 @@ struct MagneticMatchBridgeView: View {
                     }
                 }
             } else {
-                Text("— No Target Matched —")
+                Text("No Proposal")
                     .font(.system(.body, design: .monospaced))
                     .foregroundStyle(.tertiary)
+                    .accessibilityIdentifier("bridgeProposal-\(row.id.uuidString)")
             }
             Spacer(minLength: 0)
 
             Button("Edit…") {
-                editingRow = row
+                guard let current = selectForEditing(row) else { return }
+                editingRow = current
             }
             .font(.caption2)
             .buttonStyle(.plain)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .adaptiveGlass(in: Capsule(), interactive: true)
-            .disabled(model.isBusy || row.statusKind == .skipped)
-            .help("Edit metadata for \(row.currentName)")
+            .disabled(!model.canStartWorkspaceAction || row.statusKind == .skipped)
+            .help("Edit Metadata…")
+            .accessibilityLabel("Edit Metadata…")
+            .accessibilityValue(row.currentName)
             .accessibilityIdentifier("editRow-\(row.id.uuidString)")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(
-            (proposed != nil) ? Color.accentColor.opacity(0.06) : Color.secondary.opacity(0.03),
+            row.proposedName != nil ? Color.accentColor.opacity(0.06) : Color.secondary.opacity(0.03),
             in: RoundedRectangle(cornerRadius: 8)
         )
         .contentShape(Rectangle())
@@ -351,39 +293,90 @@ struct MagneticMatchBridgeView: View {
         }
     }
 
-    // MARK: - Actions
+    private func selectForEditing(_ row: LibraryRow) -> LibraryRow? {
+        guard model.canStartWorkspaceAction, let current = model.editingRow(for: row.id),
+              current.snapshot == row.snapshot, current.metadata == row.metadata else { return nil }
+        model.selection = [current.id]
+        return current
+    }
+}
 
-    private func togglePin(for id: UUID) {
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.25, extraBounce: 0.05)) {
-            if pinnedRowIDs.contains(id) {
-                pinnedRowIDs.remove(id)
-            } else {
-                pinnedRowIDs.insert(id)
+/// Navigation changes the workspace selection. Source and proposal always travel together.
+@MainActor
+private struct BridgeNavigation: View {
+    let model: LibraryModel
+    let proxy: ScrollViewProxy
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let rows = model.visibleRows
+        let selectedID = model.selection.count == 1 ? model.selection.first : nil
+        let index = selectedID.flatMap { id in rows.firstIndex { $0.id == id } }
+        let previous = index.map { $0 - 1 } ?? (rows.count - 1)
+        let next = index.map { $0 + 1 } ?? 0
+        HStack(spacing: 8) {
+            Label("Current Name", systemImage: "folder")
+                .font(.headline)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            AdaptiveGlassContainer(spacing: 6) {
+                HStack(spacing: 6) {
+                    Button { select(previous) } label: {
+                        Image(systemName: "chevron.up")
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .adaptiveGlass(in: Circle(), interactive: true)
+                    .disabled(!rows.indices.contains(previous))
+                    .help("Select the previous visible file")
+                    .accessibilityLabel("Select the previous visible file")
+                    .accessibilityIdentifier("bridgePreviousFile")
+
+                    if rows.isEmpty {
+                        Text("No Files in This View")
+                    } else if let index {
+                        Text("File \(index + 1) of \(rows.count)")
+                            .monospacedDigit()
+                    } else {
+                        Text("Select a File")
+                    }
+
+                    Button { select(next) } label: {
+                        Image(systemName: "chevron.down")
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .adaptiveGlass(in: Circle(), interactive: true)
+                    .disabled(!rows.indices.contains(next))
+                    .help("Select the next visible file")
+                    .accessibilityLabel("Select the next visible file")
+                    .accessibilityIdentifier("bridgeNextFile")
+                }
+                .font(.caption.bold())
+                .disabled(!model.canStartWorkspaceAction)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .adaptiveGlass(in: Capsule())
             }
+            .fixedSize()
+
+            Label("New Name", systemImage: "arrow.right.circle")
+                .font(.headline)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(.bar)
     }
 
-    private func shiftUnpinnedProposals(offset: Int) {
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.35)) {
-            let unpinnedRows = model.visibleRows.filter { !pinnedRowIDs.contains($0.id) }
-            guard !unpinnedRows.isEmpty else { return }
-
-            var unpinnedNames = unpinnedRows.map { manualProposalOffsets[$0.id] ?? $0.proposedName }
-            if offset > 0 {
-                let last = unpinnedNames.removeLast()
-                unpinnedNames.insert(last, at: 0)
-            } else if offset < 0 {
-                let first = unpinnedNames.removeFirst()
-                unpinnedNames.append(first)
-            }
-
-            for (index, row) in unpinnedRows.enumerated() {
-                if let newProposal = unpinnedNames[index] {
-                    manualProposalOffsets[row.id] = newProposal
-                } else {
-                    manualProposalOffsets.removeValue(forKey: row.id)
-                }
-            }
+    private func select(_ index: Int) {
+        guard model.canStartWorkspaceAction, model.visibleRows.indices.contains(index) else { return }
+        let id = model.visibleRows[index].id
+        model.selection = [id]
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+            proxy.scrollTo(id, anchor: .center)
         }
     }
 }

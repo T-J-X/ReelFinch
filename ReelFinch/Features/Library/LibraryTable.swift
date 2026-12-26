@@ -66,8 +66,8 @@ private struct LibraryFacetBar: View {
                     LibraryInclusionPicker(selection: $inclusionFilter)
                         .fixedSize()
                     Picker("Layout", selection: $viewMode) {
-                        Image(systemName: "tablecells").tag(LibraryViewMode.table).help("Table View")
-                        Image(systemName: "rectangle.split.2x1").tag(LibraryViewMode.bridge).help("Dual Rail Split")
+                        Image(systemName: "tablecells").accessibilityLabel("Table").tag(LibraryViewMode.table).help("Table View")
+                        Image(systemName: "rectangle.split.2x1").accessibilityLabel("Dual Rail").tag(LibraryViewMode.bridge).help("Dual Rail Split")
                     }
                     .pickerStyle(.segmented)
                     .controlSize(.small)
@@ -82,8 +82,8 @@ private struct LibraryFacetBar: View {
                         LibraryMediaPicker(selection: $mediaFilter)
                         LibraryInclusionPicker(selection: $inclusionFilter)
                         Picker("Layout", selection: $viewMode) {
-                            Image(systemName: "tablecells").tag(LibraryViewMode.table).help("Table View")
-                            Image(systemName: "rectangle.split.2x1").tag(LibraryViewMode.bridge).help("Dual Rail Split")
+                            Image(systemName: "tablecells").accessibilityLabel("Table").tag(LibraryViewMode.table).help("Table View")
+                            Image(systemName: "rectangle.split.2x1").accessibilityLabel("Dual Rail").tag(LibraryViewMode.bridge).help("Dual Rail Split")
                         }
                         .pickerStyle(.segmented)
                         .controlSize(.small)

@@ -99,8 +99,8 @@ struct LibraryView: View {
             }
         }
         .navigationTitle("ReelFinch")
-        .focusedSceneValue(\.libraryMetadataEditor, canPresentMetadataEditor ? metadataCommandTarget : nil)
-        .focusedValue(\.libraryMetadataEditor, canPresentMetadataEditor ? metadataCommandTarget : nil)
+        .focusedSceneValue(\.libraryMetadataEditor, metadataCommandTarget)
+        .focusedValue(\.libraryMetadataEditor, metadataCommandTarget)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Menu {
@@ -173,13 +173,12 @@ struct LibraryView: View {
             if available, let mapping = model.animeMapping { present(.animeMapping(mapping)) }
             else { dismissRoute(.animeMapping) }
         }
-        .onChange(of: model.requestedManualEditRowID) { _, id in
-            if let id, let row = model.editingRow(for: id) {
-                model.clearRequestedManualEdit()
-                if canPresentMetadataEditor {
-                    present(.manual(row))
-                }
-            }
+        .onChange(of: model.requestedManualEditRowID, initial: true) { _, id in
+            guard let id else { return }
+            model.clearRequestedManualEdit()
+            guard canPresentMetadataEditor, model.selectedRow?.id == id,
+                  let row = model.editingRow(for: id) else { return }
+            present(.manual(row))
         }
         .sheet(item: sheetBinding, onDismiss: dismissSheet) { route in
             switch route {

@@ -2443,6 +2443,16 @@
         }
       }
     },
+    "Dual Rail": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dual Rail"
+          }
+        }
+      }
+    },
     "Each navigation action saves only the current file. Cancel discards its unsaved edits; earlier saves remain.": {
       "localizations": {
         "en": {
@@ -7893,6 +7903,26 @@
         }
       }
     },
+    "Select the next visible file": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select the next visible file"
+          }
+        }
+      }
+    },
+    "Select the previous visible file": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select the previous visible file"
+          }
+        }
+      }
+    },
     "Select two or more files of the same media type to batch edit metadata.": {
       "localizations": {
         "en": {
@@ -8679,6 +8709,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "TV: Series – Episode – Title"
+          }
+        }
+      }
+    },
+    "Table": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Table"
           }
         }
       }
