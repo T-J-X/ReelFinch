@@ -125,11 +125,13 @@ final class NamePreviewModel {
         renderTask = Task { [weak self] in
             do {
                 try Task.checkCancellation()
-                let result = try await worker.run {
-                    ReadOnlyNamePreview.make(files: files, selections: selections, selectedIDs: included, policy: policy,
+                let result = try await worker.runCancellable { flag in
+                    try ReadOnlyNamePreview.make(files: files, selections: selections, selectedIDs: included, policy: policy,
                         rootIdentity: rootIdentity, destinations: destinations, additionalRoots: additionalRoots,
                         destinationOccupants: destinationOccupants, plannedDirectories: plannedDirectories,
-                        rootDirectoryNames: rootDirectoryNames)
+                        rootDirectoryNames: rootDirectoryNames) {
+                            if flag.isCancelled { throw CancellationError() }
+                        }
                 }
                 try Task.checkCancellation()
                 guard let self, !self.isClosed, self.revision == requestRevision else { return }

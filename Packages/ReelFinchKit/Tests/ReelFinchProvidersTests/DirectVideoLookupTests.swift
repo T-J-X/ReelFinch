@@ -64,6 +64,110 @@ struct DirectVideoLookupTests {
         #expect(await transport.paths == ["/v4/login", "/v4/search", "/v4/search"])
     }
 
+    @Test(arguments: [ProviderID.tmdb, .tvdb], [CatalogSearchRequest.Field.title, .imdbID])
+    func duplicateVideoIdentitiesRefetchTheSameLookup(providerID: ProviderID, field: CatalogSearchRequest.Field) async throws {
+        let external = field == .imdbID
+        let request = try CatalogSearchRequest(provider: providerID, kind: external ? .movie : .series, field: field,
+                                               value: external ? "tt0000042" : "Moon", language: "en")
+        let path: String
+        let record: String
+        if providerID == .tmdb {
+            path = external ? "/3/find/tt0000042" : "/3/search/tv"
+            record = external ? #"{"id":42,"title":"Moon"}"# : #"{"id":42,"name":"Moon"}"#
+        } else {
+            path = external ? "/v4/search/remoteid/tt0000042" : "/v4/search"
+            record = external ? #"{"movie":{"id":42,"name":"Moon"}}"# : #"{"type":"series","tvdb_id":"42","name":"Moon"}"#
+        }
+        func response(_ records: String) -> String {
+            if providerID == .tvdb { return #"{"data":[\#(records)]}"# }
+            return external ? #"{"movie_results":[\#(records)],"tv_results":[]}"# : #"{"results":[\#(records)]}"#
+        }
+        let conflict = record.replacingOccurrences(of: "Moon", with: "Sun")
+        let transport = DirectVideoTransport([path: response(record + "," + conflict)])
+        let selected = videoProviders(transport).first { $0.identity == providerID }
+        let provider = try #require(selected)
+        await #expect(throws: ProviderError.malformedResponse) { try await request.search(using: provider) }
+        await transport.replace(path, with: response(record))
+        let corrected = try await request.search(using: provider)
+        #expect(corrected.candidates.map(\.identity) == [CatalogIdentity(provider: providerID, kind: request.kind, recordID: "42")])
+        let expected = providerID == .tvdb ? ["/v4/login", path, path] : [path, path]
+        #expect(await transport.paths == expected)
+    }
+
+    @Test(arguments: [1, 2])
+    func tmdbSingleSpecialRejectsAnIDSharedWithAnotherEpisodeAndRetries(number: Int) async throws {
+        let path = "/3/tv/42/season/0"
+        func season(secondID: Int) -> String {
+            #"""
+            {"season_number":0,"episodes":[
+                {"id":701,"show_id":42,"episode_number":1,"season_number":0},
+                {"id":\#(secondID),"show_id":42,"episode_number":2,"season_number":0}
+            ]}
+            """#
+        }
+        let transport = DirectVideoTransport(["/3/tv/42": #"{"id":42,"name":"Moon"}"#, path: season(secondID: 701)])
+        let provider = TMDbProvider(token: "offline-fixture", transport: transport)
+        let series = try await provider.lookupRecord(id: "42", kind: .series)
+        await #expect(throws: ProviderError.malformedResponse) {
+            try await provider.resolve(series, season: 0, episodeNumbers: [number])
+        }
+        await transport.replace(path, with: season(secondID: 702))
+        let corrected = try await provider.resolve(series, season: 0, episodeNumbers: [number])
+        #expect(corrected.episodes.compactMap(\.id) == [String(700 + number)])
+        #expect(await transport.paths == ["/3/tv/42", path, path])
+    }
+
+    @Test func tvdbForeignEpisodeRefetchesOnlyTheContradictoryPage() async throws {
+        let path = "/v4/series/42/episodes/official"
+        func page(seriesID: Int) -> String {
+            #"""
+            {"data":{"series":{"id":42},"episodes":[
+                {"id":701,"seriesId":\#(seriesID),"seasonNumber":0,"number":1}
+            ]},"links":{"next":null}}
+            """#
+        }
+        let transport = DirectVideoTransport([
+            "/v4/series/42/extended": #"{"data":{"id":42,"name":"Moon"}}"#,
+            "/v4/series/42/translations/eng": #"{"data":{"language":"eng","entityId":42,"name":"Moon"}}"#,
+            "/v4/seasons/types": #"{"data":[{"id":1,"type":"official"}]}"#,
+            path: page(seriesID: 99),
+            "/v4/episodes/701/translations/eng": #"{"data":{"language":"eng","entityId":701,"name":"First special"}}"#
+        ])
+        let provider = TVDBProvider(apiKey: "offline-fixture", transport: transport)
+        let series = try await provider.lookupRecord(id: "42", kind: .series)
+        await #expect(throws: ProviderError.malformedResponse) {
+            try await provider.resolve(series, season: 0, episodeNumbers: [1])
+        }
+        await transport.replace(path, with: page(seriesID: 42))
+        let corrected = try await provider.resolve(series, season: 0, episodeNumbers: [1])
+        #expect(corrected.episodes.compactMap(\.id) == ["701"])
+        #expect(await transport.paths == ["/v4/login", "/v4/series/42/extended", "/v4/series/42/translations/eng",
+                                          "/v4/seasons/types", path, path, "/v4/episodes/701/translations/eng"])
+    }
+
+    @Test func aSeasonCannotUseTheDVDTypeIDAsAired() async throws {
+        let detail = "/v4/series/42/extended"
+        let page = "/v4/series/42/episodes/official"
+        func series(_ type: Int) -> String {
+            #"{"data":{"id":42,"name":"Moon","seasons":[{"number":1,"type":{"id":\#(type),"type":"official"}}]}}"#
+        }
+        let transport = DirectVideoTransport([
+            detail: series(2),
+            "/v4/seasons/types": #"{"data":[{"id":1,"type":"official"},{"id":2,"type":"dvd"}]}"#,
+            page: #"{"data":{"series":{"id":42},"episodes":[{"id":701,"seriesId":42,"seasonNumber":1,"number":1}]},"links":{"next":null}}"#
+        ])
+        let catalog = TVDBProvider(apiKey: "offline-fixture", transport: transport)
+        let candidate = try await catalog.lookupRecord(id: "42", kind: .series)
+        await #expect(throws: ProviderError.malformedResponse) {
+            try await catalog.resolve(candidate, season: 1, episodeNumbers: [1])
+        }
+        #expect(await !transport.paths.contains(page))
+        await transport.replace(detail, with: series(1))
+        let corrected = try await catalog.resolve(candidate, season: 1, episodeNumbers: [1])
+        #expect(corrected.episodes.first?.id == "701" && corrected.order == .aired)
+        #expect(await transport.paths.filter { $0 == detail }.count == 2)
+    }
+
     @Test func lateValidationFailureCannotEvictReplacementEvenWithSameBytesAndTime() async throws {
         let route = "/3/movie/6"
         let transport = DirectVideoTransport([route: #"{"id":6,"title":"Salt Air"}"#])
@@ -319,5 +423,167 @@ struct DirectVideoLookupTests {
         await #expect(throws: ProviderError.malformedResponse) {
             try await provider.resolve(series, season: 1, episodeNumbers: [1, 2])
         }
+    }
+}
+
+extension DirectVideoLookupTests {
+    @Test func aContradictionCanBeCorrectedAtTheExternalMappingItself() async throws {
+        let find = "/3/find/tt0000042"
+        let transport = DirectVideoTransport([
+            find: #"{"movie_results":[{"id":42,"title":"Moon"}],"tv_results":[]}"#,
+            "/3/movie/42": #"{"id":42,"title":"Wrong movie","imdb_id":"tt0000084"}"#,
+            "/3/movie/84": #"{"id":84,"title":"Moon","imdb_id":"tt0000042"}"#
+        ])
+        let catalog = TMDbProvider(token: "offline-fixture", transport: transport)
+        let request = try CatalogSearchRequest(provider: .tmdb, kind: .movie, field: .imdbID, value: "tt0000042", language: "en")
+        let first = try await request.search(using: catalog)
+        let wrong = try #require(first.candidates.first)
+        await #expect(throws: ProviderError.malformedResponse) {
+            try await first.resolve(wrong, for: request, using: catalog, season: nil, episodeNumbers: [], order: .aired)
+        }
+        await transport.replace(find, with: #"{"movie_results":[{"id":84,"title":"Moon"}],"tv_results":[]}"#)
+        let second = try await request.search(using: catalog)
+        let corrected = try #require(second.candidates.first)
+        try #require(corrected.identity.recordID == "84")
+        let review = try await second.resolve(corrected, for: request, using: catalog, season: nil, episodeNumbers: [], order: .aired)
+        #expect(review.title == "Moon")
+        #expect(await transport.paths == [find, "/3/movie/42", find, "/3/movie/84"])
+    }
+
+    @Test(arguments: [MediaKind.movie, .series])
+    func zeroDatesCannotHideTheOtherTVDBYear(_ kind: MediaKind) async throws {
+        let facts = kind == .movie ? #""year":"0000","first_release":{"date":"2021-05-06"}"# :
+                                    #""year":"2021","firstAired":"0000-00-00""#
+        let path = kind == .movie ? "/v4/movies/42/extended" : "/v4/series/42/extended"
+        let transport = DirectVideoTransport([path: #"{"data":{"id":42,"name":"Moon",\#(facts)}}"#])
+        let catalog = TVDBProvider(apiKey: "offline-fixture", transport: transport)
+        let result = try await catalog.lookupRecord(id: "42", kind: kind)
+        #expect(result.year == 2021)
+    }
+
+    @Test(arguments: [MediaKind.movie, .series])
+    func tmdbExternalLookupRejectsExplicitContradictionsAndKeepsTheQueryTransient(_ kind: MediaKind) async throws {
+        let find = "/3/find/tt0000042"
+        let record = #"{"id":42,"title":"Moon","name":"Moon","imdb_id":"tt000042"}"#
+        let transport = DirectVideoTransport([
+            find: #"{"movie_results":[\#(record)],"tv_results":[\#(record)]}"#
+        ])
+        let catalog = TMDbProvider(token: "offline-fixture", transport: transport)
+        let request = try CatalogSearchRequest(provider: .tmdb, kind: kind, field: .imdbID,
+                                               value: "tt0000042", language: "en")
+        await #expect(throws: ProviderError.malformedResponse) { try await request.search(using: catalog) }
+        // Ordinary find replies often omit the external ID entirely.
+        await transport.replace(find, with: #"{"movie_results":[{"id":42,"title":"Moon"}],"tv_results":[{"id":42,"name":"Moon"}]}"#)
+        let list = try await request.search(using: catalog)
+        let candidate = try #require(list.candidates.first)
+        #expect(candidate.identity.kind == kind)
+        let payload = try JSONEncoder().encode(candidate)
+        #expect(!String(decoding: payload, as: UTF8.self).contains("tt0000042"))
+        #expect(await transport.paths == [find, find])
+    }
+
+    @Test func missingExternalDetailFieldStillAcceptsTheExactTMDbMovie() async throws {
+        let transport = DirectVideoTransport([
+            "/3/find/tt0000042": #"{"movie_results":[{"id":42,"title":"Moon"}],"tv_results":[]}"#,
+            "/3/movie/42": #"{"id":42,"title":"Moon","imdb_id":null}"#
+        ])
+        let catalog = TMDbProvider(token: "offline-fixture", transport: transport)
+        let request = try CatalogSearchRequest(provider: .tmdb, kind: .movie, field: .imdbID, value: "tt0000042", language: "en")
+        let list = try await request.search(using: catalog)
+        let candidate = try #require(list.candidates.first)
+        let review = try await list.resolve(candidate, for: request, using: catalog, season: nil, episodeNumbers: [], order: .aired)
+        #expect(review.title == "Moon" && !review.confirmed)
+        #expect(await transport.paths == ["/3/find/tt0000042", "/3/movie/42"])
+    }
+
+    @Test func imdbMovieDetailMustAgreeWithTheRequestedIDAndAllowRetry() async throws {
+        let find = "/3/find/tt0000042"
+        let detail = "/3/movie/42"
+        let transport = DirectVideoTransport([
+            "/3/movie/7": #"{"id":7,"title":"Other record"}"#,
+            find: #"{"movie_results":[{"id":42,"title":"Moon"}],"tv_results":[]}"#,
+            detail: #"{"id":42,"title":"Wrong record","imdb_id":"tt0000084"}"#
+        ])
+        let catalog = TMDbProvider(token: "offline-fixture", transport: transport)
+        let other = try await catalog.lookupRecord(id: "7", kind: .movie)
+        let request = try CatalogSearchRequest(provider: .tmdb, kind: .movie, field: .imdbID, value: "tt0000042", language: "en")
+        let results = try await request.search(using: catalog)
+        let candidate = try #require(results.matches(for: request).first)
+        await #expect(throws: ProviderError.malformedResponse) {
+            try await results.resolve(candidate, for: request, using: catalog, season: nil, episodeNumbers: [], order: .aired)
+        }
+        await transport.replace(detail, with: #"{"id":42,"title":"Moon","imdb_id":"tt0000042"}"#)
+        let corrected = try await results.resolve(candidate, for: request, using: catalog,
+            season: nil, episodeNumbers: [], order: .aired)
+        let preserved = try await catalog.lookupRecord(id: "7", kind: .movie)
+        #expect(corrected.title == "Moon" && corrected.kind == .movie && !corrected.confirmed)
+        #expect(preserved == other)
+        #expect(await transport.paths == ["/3/movie/7", find, detail, detail])
+    }
+
+    @Test func missingTMDbEpisodeRefetchesOnlyTheIncompleteSeason() async throws {
+        let season = "/3/tv/42/season/1"
+        let first = #"{"id":701,"show_id":42,"season_number":1,"episode_number":1}"#
+        let second = #"{"id":702,"show_id":42,"season_number":1,"episode_number":2}"#
+        let transport = DirectVideoTransport([
+            "/3/tv/42": #"{"id":42,"name":"Moon"}"#,
+            season: #"{"season_number":1,"episodes":[\#(first)]}"#
+        ])
+        let catalog = TMDbProvider(token: "offline-fixture", transport: transport)
+        let series = try await catalog.lookupRecord(id: "42", kind: .series)
+        await #expect(throws: ProviderError.missingEpisode) {
+            try await catalog.resolve(series, season: 1, episodeNumbers: [1, 2])
+        }
+        await transport.replace(season, with: #"{"season_number":1,"episodes":[\#(first),\#(second)]}"#)
+        let corrected = try await catalog.resolve(series, season: 1, episodeNumbers: [1, 2])
+        #expect(corrected.episodes.map(\.number) == [1, 2])
+        #expect(corrected.episodes.compactMap(\.id) == ["701", "702"])
+        #expect(await transport.paths == ["/3/tv/42", season, season])
+    }
+
+    @Test func missingTVDBSeasonAllowsCorrectedSeriesDetailsOnRetry() async throws {
+        let detail = "/v4/series/42/extended"
+        let episodes = "/v4/series/42/episodes/official"
+        func series(_ number: Int) -> String {
+            #"{"data":{"id":42,"name":"Moon","seasons":[{"number":\#(number),"type":{"id":1,"type":"official"}}]}}"#
+        }
+        let transport = DirectVideoTransport([
+            detail: series(0),
+            "/v4/series/42/translations/eng": #"{"data":{"entityId":42,"language":"eng","name":"Moon"}}"#,
+            "/v4/seasons/types": #"{"data":[{"id":1,"type":"official"}]}"#,
+            episodes: #"{"data":{"series":{"id":42},"episodes":[{"id":701,"seriesId":42,"seasonNumber":1,"number":1}]},"links":{"next":null}}"#
+        ])
+        let catalog = TVDBProvider(apiKey: "offline-fixture", transport: transport)
+        let candidate = try await catalog.lookupRecord(id: "42", kind: .series)
+        await #expect(throws: ProviderError.missingEpisode) {
+            try await catalog.resolve(candidate, season: 1, episodeNumbers: [1])
+        }
+        #expect(await !transport.paths.contains(episodes))
+        await transport.replace(detail, with: series(1))
+        let corrected = try await catalog.resolve(candidate, season: 1, episodeNumbers: [1])
+        #expect(corrected.season == 1 && corrected.order == .aired && corrected.episodes.first?.id == "701")
+        let paths = await transport.paths
+        #expect(paths.filter { $0 == detail }.count == 2)
+        #expect(paths.filter { $0 == episodes }.count == 1)
+        #expect(paths.filter { $0 == "/v4/login" }.count == 1)
+    }
+
+    @Test(arguments: [MediaKind.movie, .series], [false, true])
+    func tvdbDetailAndRemoteLookupUseTheAvailableYear(kind: MediaKind, blankYear: Bool) async throws {
+        let year = blankYear ? "" : "2021"
+        let date = blankYear ? "2021-05-06" : ""
+        let dateField = kind == .movie ? #""first_release":{"date":"\#(date)"}"# : #""firstAired":"\#(date)""#
+        let record = #"{"id":42,"type":"\#(kind.rawValue)","name":"Moon","year":"\#(year)",\#(dateField)}"#
+        let entity = kind == .movie ? "movies" : "series"
+        let transport = DirectVideoTransport([
+            "/v4/\(entity)/42/extended": #"{"data":\#(record)}"#,
+            "/v4/search/remoteid/tt0000042": #"{"data":[{"\#(kind.rawValue)":\#(record)}]}"#
+        ])
+        let catalog = TVDBProvider(apiKey: "offline-fixture", transport: transport)
+        let detail = try await catalog.lookupRecord(id: "42", kind: kind)
+        let remote = try await catalog.lookup(externalID: "tt0000042", namespace: .imdb, kind: kind)
+        #expect(detail.year == 2021)
+        #expect(remote.map(\.identity) == [detail.identity])
+        #expect(remote.first?.year == 2021)
     }
 }

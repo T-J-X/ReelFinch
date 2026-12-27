@@ -25,13 +25,27 @@ enum Executor {
             let directoryIdentities = try PlannedDirectories.create(access: access, plan: plan, journal: journal,
                 cancellation: cancellation, hooks: hooks)
             let entries = try resolvedEntries(plan: plan, directoryIdentities: directoryIdentities)
+            let companions = related == nil ? CompanionCheckpoints(entries: entries) : nil
             for component in executionComponents(entries, caseSensitive: access.primary.caseSensitive) {
                 if cancellation.isCancelled { failure = "Stopped at a completed group. Remaining files were not renamed."; break }
+                // Keep a single open directory per exact reviewed address
+                // for this group. Each source file still has its own handle.
+                var parents: [HeldDirectory.Address: HeldDirectory] = [:]
+                func hold(_ location: RenameDestination, _ access: RootAccess) throws -> HeldDirectory {
+                    let address = HeldDirectory.Address(location)
+                    if let existing = parents[address] {
+                        try existing.verify()
+                        return existing
+                    }
+                    let parent = try HeldDirectory(location: location, access: access)
+                    parents[address] = parent
+                    return parent
+                }
                 let held = try component.enumerated().map { index, entry in
                     let sourceAccess = try access.access(for: entry.source.rootID)
                     let destinationAccess = try access.access(for: entry.destinationRootID)
-                    let sourceParent = try HeldDirectory(location: sourceDirectory(entry.source), access: sourceAccess)
-                    let destinationParent = try HeldDirectory(location: destinationDirectory(entry), access: destinationAccess)
+                    let sourceParent = try hold(sourceDirectory(entry.source), sourceAccess)
+                    let destinationParent = try hold(destinationDirectory(entry), destinationAccess)
                     try verifySource(entry.source, leaf: entry.source.leafName, parent: sourceParent.descriptor.value, access: sourceAccess)
                     let file = try Descriptor(openat(sourceParent.descriptor.value, entry.source.leafName, O_EVTONLY | O_NOFOLLOW | O_CLOEXEC))
                     guard entry.source.identity.matchesContent(objectIdentity(try descriptorStat(file.value), volume: sourceAccess.volume), allowDeviceChange: true) else {
@@ -46,25 +60,40 @@ enum Executor {
                 // Preflight requires one volume and distinct inodes. Lookup still verifies the full identity.
                 let participants = Dictionary(uniqueKeysWithValues: held.map { ($0.entry.source.identity.inode, $0.entry.source) })
                 for item in held { try item.verifyDestination(participants: participants) }
+                var folders: [String: HeldDirectory] = [:]
+                if companions != nil {
+                    for item in held where item.entry.source.kind == .video || item.entry.source.kind == .sidecar {
+                        folders[directoryKey(item.sourceParent.identity)] = item.sourceParent
+                        folders[directoryKey(item.destinationParent.identity)] = item.destinationParent
+                    }
+                }
+                func checkCompanions() throws {
+                    for folder in folders.values { try folder.check(companions) }
+                }
+                try checkCompanions()
                 for (index, item) in held.enumerated() {
                     touched.insert(item.entry.id)
                     step += 1
                     try move(item: item, from: item.entry.source.leafName, to: item.temporary,
-                             toParent: item.sourceParent, journal: journal, step: step, hooks: hooks) {
+                             toParent: item.sourceParent, journal: journal, step: step, hooks: hooks, companions: companions) {
                         if index == 0 {
                             for member in held { try member.verifyDestination(participants: participants) }
+                            try checkCompanions()
                         } else {
                             try item.verifyDestination(participants: participants)
                         }
                     }
+                    companions?.staged(item.entry, in: component)
                 }
                 for item in held {
                     step += 1
                     try move(item: item, from: item.temporary, to: item.entry.destinationLeaf,
-                             toParent: item.destinationParent, journal: journal, step: step, hooks: hooks)
+                             toParent: item.destinationParent, journal: journal, step: step, hooks: hooks, companions: companions)
+                    companions?.published(item.entry)
                     results[item.entry.id] = EntryResult(id: item.entry.id, outcome: .completed, message: nil)
                 }
                 try journal.append(kind: "componentComplete")
+                companions?.finish(component)
                 try hooks?.onEvent("afterComponent", step)
             }
             if failure == nil {
@@ -88,7 +117,7 @@ enum Executor {
     }
 
     private static func move(item: HeldEntry, from: String, to: String, toParent: HeldDirectory,
-                             journal: Journal, step: Int, hooks: FileSystemHooks?,
+                             journal: Journal, step: Int, hooks: FileSystemHooks?, companions: CompanionCheckpoints?,
                              beforeStaging: () throws -> Void = {}) throws {
         let fromParent = item.sourceParent
         try item.verifyBeforeMoving(from: from)
@@ -100,6 +129,12 @@ enum Executor {
         // named and open source afterwards. RENAME_EXCL and postchecks still cover later races.
         try hooks?.onEvent("beforeRename", step)
         try beforeStaging()
+        let sourceKey = directoryKey(fromParent.identity)
+        let targetKey = directoryKey(toParent.identity)
+        try fromParent.check(companions)
+        if targetKey != sourceKey { try toParent.check(companions) }
+        // A changed folder can require a fresh listing. Revalidate the
+        // durable intent and exact source after every potentially long read.
         try journal.verifyDurablePrefix()
         try item.verifyBeforeMoving(from: from)
         // Test only the unavoidable interval between the final check and the syscall.
@@ -107,6 +142,8 @@ enum Executor {
         guard renameatx_np(fromParent.descriptor.value, from, toParent.descriptor.value, to, UInt32(RENAME_EXCL)) == 0 else {
             throw posixFailure("Exclusive move stopped without replacing a destination")
         }
+        companions?.didMove(in: sourceKey, revision: fromParent.revision)
+        if targetKey != sourceKey { companions?.didMove(in: targetKey, revision: toParent.revision) }
         try hooks?.onEvent("afterRename", step)
         try verifySource(item.entry.source, leaf: to, parent: toParent.descriptor.value,
                          access: toParent.access, parentComponents: toParent.location.parentComponents)
@@ -117,7 +154,7 @@ enum Executor {
         try toParent.verify()
         try verifySpelling(to, descriptor: item.file.value)
         try synchronize(fromParent.descriptor.value, description: "source media directory", full: false)
-        if directoryKey(fromParent.identity) != directoryKey(toParent.identity) {
+        if sourceKey != targetKey {
             try synchronize(toParent.descriptor.value, description: "destination media directory", full: false)
         }
         try journal.append(kind: "outcome", entry: item.entry, from: from, to: to,
@@ -126,6 +163,20 @@ enum Executor {
 }
 
 private struct HeldDirectory {
+    /// A grant alias or byte-distinct component needs its own path checks
+    /// even if the underlying directory identity matches.
+    struct Address: Hashable {
+        let root: UUID
+        let path: [Data]
+        let identity: FileIdentity?
+
+        init(_ folder: RenameDestination) {
+            root = folder.rootID
+            path = folder.parentComponents.map { Data($0.utf8) }
+            identity = folder.parentIdentity
+        }
+    }
+
     let location: RenameDestination
     let access: RootAccess
     let descriptor: Descriptor
@@ -141,6 +192,17 @@ private struct HeldDirectory {
 
     func verify() throws {
         try access.verifyParent(location.parentComponents, expected: identity, descriptor: descriptor.value)
+    }
+
+    func check(_ companions: CompanionCheckpoints?) throws {
+        try companions?.check(location, revision: revision, listing: { try directoryListing(descriptor.value) })
+    }
+
+    func revision() throws -> CompanionRevision {
+        let info = try descriptorStat(descriptor.value)
+        return CompanionRevision(identity: objectIdentity(info, volume: access.volume),
+                                 changeSeconds: Int64(info.st_ctimespec.tv_sec),
+                                 changeNanoseconds: Int64(info.st_ctimespec.tv_nsec))
     }
 }
 

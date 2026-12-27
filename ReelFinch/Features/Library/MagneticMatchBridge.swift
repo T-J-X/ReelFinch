@@ -140,9 +140,18 @@ struct MagneticMatchBridgeView: View {
 
     private func sourceLabel(for row: LibraryRow) -> some View {
         HStack(spacing: 8) {
+            // Keep the symbol's layout footprint when a poster appears or is removed.
+            let source = model.artwork.source(for: row, activeCatalog: model.settings.providerID)
             Image(systemName: row.mediaSymbol)
                 .foregroundStyle(row.isMusic ? Color.purple : Color.accentColor)
                 .font(.body)
+                .opacity(source == nil ? 1 : 0)
+                .overlay {
+                    if let source {
+                        PosterTile(store: model.artwork, source: source, width: 20)
+                            .accessibilityHidden(true)
+                    }
+                }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.currentName)

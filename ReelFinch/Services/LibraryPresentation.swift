@@ -150,14 +150,36 @@ private extension CatalogIdentity {
 /// Display context for a frozen review blocker; never changes the plan or its digest.
 struct ReviewIssueRow: Identifiable, Sendable {
     let issue: PlanIssue
+    let workspaceID: UUID?
     let fileName: String?
     let currentPath: String?
     var id: String { issue.id }
-    var fileID: UUID? { issue.fileID }
     var message: String { issue.message }
 
-    init(_ issue: PlanIssue, file: FileSnapshot?, rootURLs: [UUID: URL]) {
+    /// An invalid companion may have no rendered entry. Use the same scan
+    /// associations as the workspace without changing the issue or its path.
+    static func workspaceLinks(for issues: [PlanIssue], files: [FileSnapshot]) -> [UUID: UUID] {
+        let ids = Set(issues.compactMap(\.fileID))
+        guard !ids.isEmpty else { return [:] }
+        var links: [UUID: UUID] = [:]
+        var hasCompanion = false
+        for file in files where ids.contains(file.id) {
+            links[file.id] = file.id
+            if file.kind == .sidecar { hasCompanion = true }
+        }
+        if hasCompanion {
+            for group in SidecarAssociator.groups(in: files) {
+                for item in group.sidecars where ids.contains(item.fileID) {
+                    links[item.fileID] = group.primaryID
+                }
+            }
+        }
+        return links
+    }
+
+    init(_ issue: PlanIssue, file: FileSnapshot?, workspaceID: UUID?, rootURLs: [UUID: URL]) {
         self.issue = issue
+        self.workspaceID = workspaceID
         fileName = file?.leafName
         if let file {
             currentPath = rootURLs[file.rootID].map { root in
@@ -278,6 +300,97 @@ struct ReviewedMetadataOverride: Identifiable, Sendable {
                 "Retained Field: \(field)"
             }
         }
+    }
+}
+
+/// Compute the sheet's display data once on the existing bounded worker.
+/// The immutable plan stays attached to its own rows and eligibility, even
+/// for history entries that reuse a path or a generation.
+struct ReviewPresentation: Sendable {
+    enum Mode: Sendable { case changes, undo, recovery }
+
+    let plan: RenamePlan
+    let mode: Mode
+    let changes: ReviewedFileChanges
+    let rows: [ReviewRow]
+    let plannedPaths: [String]
+    let rootPaths: [UUID: String]
+    let issues: [String]
+    let details: [ReviewIssueRow]
+    let workspaceErrors: [UUID: String]
+    let canApply: Bool
+    private let offsets: [UUID: Int]
+
+    init(plan: RenamePlan, mode: Mode, additionalIssues: [PlanIssue], files: [FileSnapshot],
+         rootURLs: [UUID: URL], checkCancellation: () throws -> Void) throws {
+        try checkCancellation()
+        self.plan = plan
+        self.mode = mode
+        rootPaths = rootURLs.mapValues(\.path)
+        var blockers = Array(Set(plan.issues + additionalIssues)).sorted { $0.id < $1.id }
+        if blockers.isEmpty && !plan.validateDigest() {
+            blockers.append(PlanIssue(code: "digest", message: "The reviewed plan changed. Review a new preview."))
+        }
+        try checkCancellation()
+        issues = blockers.map(\.message)
+        let changes = ReviewedFileChanges(plan)
+        self.changes = changes
+
+        var offsets: [UUID: Int] = [:]
+        var rows: [ReviewRow] = []
+        rows.reserveCapacity(plan.entries.count)
+        for entry in plan.entries {
+            try checkCancellation()
+            guard offsets.updateValue(rows.count, forKey: entry.id) == nil else {
+                throw FileSystemError.failure("The reviewed plan changed. Review a new preview.")
+            }
+            rows.append(ReviewRow(entry, rootURLs: rootURLs))
+        }
+        self.rows = rows
+        self.offsets = offsets
+        plannedPaths = try (plan.plannedDirectories ?? []).map { directory in
+            try checkCancellation()
+            guard let root = rootURLs[directory.rootID] else {
+                return ([directory.rootID.uuidString] + directory.components).joined(separator: "/")
+            }
+            return directory.components.reduce(root) { $0.appendingPathComponent($1, isDirectory: true) }.path
+        }
+
+        var details: [ReviewIssueRow] = []
+        var errors: [UUID: String] = [:]
+        if !blockers.isEmpty {
+            let links = mode == .changes ? ReviewIssueRow.workspaceLinks(for: blockers, files: files) : [:]
+            let wanted = Set(blockers.compactMap(\.fileID))
+            var sources: [UUID: FileSnapshot] = [:]
+            // A hidden companion can lack an entry. A historical operation
+            // must use its own snapshots, even with another folder open.
+            if mode == .changes {
+                for file in files where wanted.contains(file.id) && sources[file.id] == nil {
+                    sources[file.id] = file
+                }
+            }
+            for entry in plan.entries where wanted.contains(entry.source.id) && sources[entry.source.id] == nil {
+                sources[entry.source.id] = entry.source
+            }
+            for issue in blockers {
+                try checkCancellation()
+                let file = issue.fileID.flatMap { sources[$0] }
+                let target = issue.fileID.flatMap { links[$0] }
+                details.append(ReviewIssueRow(issue, file: file, workspaceID: target, rootURLs: rootURLs))
+                if let target, errors[target] == nil { errors[target] = issue.message }
+            }
+        }
+        self.details = details
+        workspaceErrors = errors
+        try checkCancellation()
+        let actionable = changes.changed > 0 || (mode == .recovery && !rows.isEmpty)
+        canApply = blockers.isEmpty && actionable
+        try checkCancellation()
+    }
+
+    func row(for id: UUID?) -> ReviewRow? {
+        guard let id, let offset = offsets[id] else { return nil }
+        return rows[offset]
     }
 }
 

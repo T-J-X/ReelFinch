@@ -278,6 +278,62 @@ struct RenameExecutionTests {
         #expect(try fixture.contents("New Two.mkv") == "foreign")
     }
 
+    @Test("A late subtitle keeps its owner after an earlier group or a flushed intent",
+          arguments: ["afterComponent", "afterRename", "afterIntent", "unrelated"])
+    func lateSubtitleOwner(_ boundary: String) async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        try fixture.write("One.mkv", contents: "first")
+        try fixture.write("Two.mkv", contents: "second")
+        let unrelated = boundary == "unrelated"
+        let leaf = unrelated ? "Other.en.srt" : "Two.en.srt"
+        let hook = unrelated ? "afterComponent" : boundary
+        let step = hook == "afterRename" ? 1 : (hook == "afterIntent" ? 3 : 2)
+        let hooks = FileSystemHooks { event, current in
+            if event == hook && current == step { try fixture.write(leaf, contents: "captions") }
+        }
+        let engine = RenameCoordinator(journalDirectory: fixture.journals, hooks: hooks)
+        let plan = try await makePlan(engine: engine, fixture: fixture,
+            names: ["One.mkv": "New One.mkv", "Two.mkv": "New Two.mkv"])
+        let report = try await engine.execute(root: fixture.root, plan: plan)
+        let expected: EntryOutcome = unrelated ? .completed : (boundary == "afterIntent" ? .recoveryRequired : .notStarted)
+        #expect(report.isComplete == unrelated)
+        #expect(report.entries.map(\.outcome) == [.completed, expected])
+        let second = unrelated ? "New Two.mkv" : "Two.mkv"
+        #expect(try fixture.names() == ["New One.mkv", second, leaf].sorted())
+        #expect(try fixture.contents("New One.mkv") == "first")
+        #expect(try fixture.contents(second) == "second")
+        #expect(try fixture.contents(leaf) == "captions")
+    }
+
+    @Test("A new owner conflict during staging or publication preserves every file",
+          arguments: [2, 3, 4])
+    func lateOwnerDuringGroup(_ boundary: Int) async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        try fixture.write("Film.mkv", contents: "movie")
+        try fixture.write("Film.en.srt", contents: "captions")
+        let intruder = boundary == 2 ? "Film.fr.srt" : (boundary == 3 ? "Final.mp4" : "Final.en.mp4")
+        let hooks = FileSystemHooks { event, step in
+            if event == "afterIntent", step == boundary { try fixture.write(intruder, contents: "other") }
+        }
+        let engine = RenameCoordinator(journalDirectory: fixture.journals, hooks: hooks)
+        let plan = try await makePlan(engine: engine, fixture: fixture,
+            names: ["Film.mkv": "Final.mkv", "Film.en.srt": "Final.en.srt"], groupID: UUID())
+        try #require(plan.entries.map(\.source.leafName) == ["Film.en.srt", "Film.mkv"])
+        let report = try await engine.execute(root: fixture.root, plan: plan)
+        #expect(!report.isComplete)
+        let track: EntryOutcome = boundary == 4 ? .completed : .recoveryRequired
+        #expect(report.entries.map(\.outcome) == [track, .recoveryRequired])
+        let names = try fixture.names()
+        #expect(names.count == 3 && !names.contains("Final.mkv"))
+        #expect(try fixture.contents(intruder) == "other")
+        let contents = try names.map { try fixture.contents($0) }
+        #expect(contents.sorted() == ["captions", "movie", "other"])
+        if boundary == 2 { #expect(try fixture.contents("Film.mkv") == "movie") }
+        if boundary == 4 { #expect(try fixture.contents("Final.en.srt") == "captions") }
+    }
+
     @Test("A late subtitle conflict stops the whole group before the first staging rename",
           arguments: ["afterPreflight", "afterIntent"])
     func companionDestinationConflict(_ boundary: String) async throws {
@@ -372,6 +428,40 @@ struct RenameExecutionTests {
         } catch { }
         #expect(try fixture.contents("Original.mkv") == "foreign")
         #expect(try fixture.contents("New.mkv") == "source")
+    }
+
+    @Test("Cancellation never splits a mixed-extension swap from its subtitle")
+    func stopDuringMixedExtensionSwap() async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        try fixture.write("First.mkv", contents: "one")
+        try fixture.write("First.en.srt", contents: "first captions")
+        try fixture.write("Second.mp4", contents: "two")
+        try fixture.write("Third.mov", contents: "three")
+        let cancellation = FileOperationCancellation()
+        let hooks = FileSystemHooks { event, _ in
+            if event == "afterComponent" { cancellation.cancel() }
+        }
+        let engine = RenameCoordinator(journalDirectory: fixture.journals, hooks: hooks)
+        let scan = try await engine.scan(root: fixture.root, request: ScanRequest(rootID: UUID()))
+        let titles = ["First.mkv": "Second", "Second.mp4": "First", "Third.mov": "Fourth"]
+        var selections: [UUID: MetadataSelection] = [:]
+        for file in scan.files where file.kind == .video {
+            selections[file.id] = .init(kind: .movie, title: try #require(titles[file.leafName]))
+        }
+        let plan = RenamePlanner.plan(rootID: scan.rootID, rootIdentity: scan.rootIdentity, generation: scan.generation,
+            files: scan.files, selections: selections, selectedIDs: Set(selections.keys),
+            policy: NamingPolicy(movieTemplate: .init(source: "{title}")))
+        try #require(plan.canApply && plan.changedEntries.count == 4)
+        let report = try await engine.execute(root: fixture.root, plan: plan, cancellation: cancellation)
+        #expect(!report.isComplete)
+        #expect(report.entries.count(where: { $0.outcome == .completed }) == 3)
+        #expect(report.entries.count(where: { $0.outcome == .notStarted }) == 1)
+        #expect(try fixture.names() == ["First.mp4", "Second.en.srt", "Second.mkv", "Third.mov"])
+        #expect(try fixture.contents("First.mp4") == "two")
+        #expect(try fixture.contents("Second.mkv") == "one")
+        #expect(try fixture.contents("Second.en.srt") == "first captions")
+        #expect(try fixture.contents("Third.mov") == "three")
     }
 
     @Test("Cancellation finishes the active group and does not start another")

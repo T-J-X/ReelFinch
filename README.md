@@ -1,98 +1,134 @@
 <div align="center">
-  <img src="assets/brand/v4/ReelFinch-Default-1024.png" width="128" alt="ReelFinch original navy swift and film icon">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Navy-Dark.png">
+    <img src="assets/brand/variants/Navy-Light.png" width="124" height="124" alt="ReelFinch’s folded film swift">
+  </picture>
   <h1>ReelFinch</h1>
   <p><strong>Give every file its proper name.</strong></p>
-  <p>Native macOS · SwiftUI · Movies · TV & anime · Music</p>
-  <p><a href="docs/QUICK_START.md">Quick start</a> · <a href="docs/ORGANIZATION.md">Library organization</a> · <a href="docs/CLOUD_HANDOFF.md">Review & validation</a></p>
+  <p>Rename movies, TV episodes and music on your Mac.<br>See every new name, subtitle and folder before you apply a change.</p>
+  <p>
+    <a href="docs/QUICK_START.md">Quick start</a> ·
+    <a href="#matches-and-posters">Posters</a> ·
+    <a href="#build-on-a-mac">Build</a> ·
+    <a href="docs/CLOUD_HANDOFF.md">Verification</a>
+  </p>
 </div>
 
-> **Private development / review candidate — source 0.1.14 (15).** A later record refers to 1.0 (16), but the recovered source does not establish that build. Native execution and distribution qualification remain open.
+> **Private source preview · 0.1.14 (15)**<br>
+> Swift 6 and SwiftUI for macOS 15.7 or later. This revision has no qualified Mac installer. [Review status](docs/IMPLEMENTATION_STATUS.md)
 
-## Your library, thoughtfully organized
+## One episode, two files
 
-ReelFinch is a native media-renaming workspace. Import explicit files, review metadata and names side by side, freeze the intended changes, and retain a local history of what happened. Your media contents remain untouched by naming and same-volume organization.
+Drop `Paper.Cranes.S02E03.mp4` into ReelFinch and grant access to its folder. ReelFinch finds `Paper.Cranes.S02E03.en.forced.SRT` beside it. In **Edit Metadata…**, confirm the series **Paper Cranes** (2022) and the episode title **New Wings**.
 
-| Area | Source capabilities |
-|---|---|
-| Import & selection | File and folder import, rescans that preserve explicit choices, reviewed companion ownership |
-| Metadata | Manual and batch editing, movie and TV searches by title or ID, anime and audio naming, catalog provenance |
-| Artwork | [Opt-in movie and TV posters](docs/QUICK_START.md#review-movie-and-tv-artwork), larger previews and a local image picker |
-| Naming | Standard, Plex, Jellyfin and custom templates; preserved extensions, clear previews and manual corrections |
-| Organization | Existing movie, series/season and artist/album hierarchy reuse; reviewed creation of missing folders |
-| Apply & History | Collision-safe same-volume moves, validated identities, durable operation records, partial recovery and Undo |
-| macOS experience | SwiftUI window, menus, Settings, optional menu-bar access and original native Dock icon variants |
+Choose a Plex or Jellyfin profile. In Destination, select the library root and **Organize Library Folders**. ReelFinch can reuse the existing `TV/Paper Cranes (2022)/Season 2` folder and preview both names together.
 
-## A review-first workflow
+**Video**<br>
+`Paper Cranes (2022) - S02E03 - New Wings.mp4`
 
-<p align="center">
-  <picture>
-    <source media="(max-width: 820px)" srcset="docs/assets/workflow-narrow.svg">
-    <img src="docs/assets/workflow-wide.svg" alt="ReelFinch review-first workflow diagram" width="100%">
-  </picture>
-</p>
+**Subtitle**<br>
+`Paper Cranes (2022) - S02E03 - New Wings.en.forced.SRT`
 
-<sub>Conceptual workflow diagram, not an application screenshot.</sub>
+Open **Review Changes…** and check both destination paths. If these are the only two files changing folders and names, **Rename and Move 2 Files** applies the reviewed plan.
 
-1. Import selected media or folders and review eligible companion files.
-2. Enter metadata manually or choose a catalog. Use **Choose Match…** to check the media type, search by title or ID and inspect the exact result.
-3. Choose a naming profile and destination; inspect the side-by-side Current/New names.
-4. Review Changes freezes the proposed operation, file identities and folder creations.
-5. Apply the reviewed plan. History checks those identities again before recovery or Undo.
+If another video could own that subtitle, ReelFinch blocks the change. Follow the subtitle issue back to the video, correct its name or destination and review again. The [offline workflow test](Packages/ReelFinchKit/Tests/ReelFinchDomainTests/ImportOrganizationWorkflowTests.swift) covers both outcomes.
 
-Preview does not mutate files. Existing destinations are never overwritten. Same-volume local APFS is the intended execution path; cross-volume, NAS/SMB and server integration remain excluded. Partial completion is possible; ReelFinch does not claim multi-file atomicity, power-loss guarantees or protection against every concurrent external writer.
+<picture>
+  <source media="(max-width: 820px)" srcset="docs/assets/workflow-narrow.svg">
+  <img src="docs/assets/workflow-wide.svg" width="100%" alt="Select files, confirm their identities, review both paths and apply the reviewed changes. History supports a checked Undo.">
+</picture>
+<p align="center"><sub>Illustrated workflow · <a href="docs/ORGANIZATION.md">How ReelFinch chooses folders</a></sub></p>
 
-## Catalogs and privacy
+## Matches and posters
 
-| Media | Catalog options |
-|---|---|
-| Movies & TV | TMDb and TheTVDB (user-entered credentials) |
-| Anime | Jikan / MyAnimeList (explicit mapping; no account or API key) |
-| Music | iTunes or MusicBrainz (MusicBrainz requires a real contact identity) |
-| Manual naming | Offline and account-free |
+**Choose Match…** brings the file, search controls and candidate details together. Check the year, catalog ID and overview before choosing between two releases with the same title. For a tagged movie, fill a supported ID from the filename and check it before pressing **Search**. For TV, verify the series and its aired episode numbers, including season zero for specials.
 
-Online posters start off. **Show posters** allows the selected movie or TV catalog’s image service to receive requests for the returned artwork. **Choose Local Poster…** reads a single image you select. Both options keep artwork in memory and leave media and rename plans untouched.
+- **Show posters** is off by default. Enable it for TMDb or TheTVDB thumbnails in search results and alongside reviewed files in **Table** and **Dual Rail**. Inspect a larger preview and its catalog credit before choosing a match. If artwork is missing, the text stays readable.
+- **Choose Local Poster…** previews one image you select. Choose **Use Poster** to give it priority for that file. Removing the choice leaves the original image and media untouched.
+- **Use This Match** confirms metadata for one file. Choosing a poster never confirms a match. Images stay in memory and out of rename plans and history.
 
-Metadata searches send only the needed search terms and selected identifiers to the chosen service. Credentials are stored in Keychain. No media bytes, subtitles or folder bookmarks are uploaded. No tagging, transcoding, automatic rip/download, or Plex/Jellyfin account integration is included. Provider availability and applicable terms remain independent of fixture tests. See [provider rules](docs/PROVIDERS.md) and [security/privacy](docs/SECURITY_PRIVACY.md).
+[Artwork walkthrough](docs/QUICK_START.md#review-movie-and-tv-artwork) · [Image sources and cache limits](docs/CATALOG_ARTWORK.md)
 
-## Build and checks
+## Choose how to name your library
 
-Open [ReelFinch.xcodeproj](ReelFinch.xcodeproj/project.pbxproj) in Xcode with Swift 6 and the macOS SDK. Minimum deployment target is macOS 15.7; native minimum-OS and Intel qualification remain unverified.
+| Media | What to review |
+| --- | --- |
+| Movies | Match a title or ID, keep the right release year and distinguish editions and split parts. |
+| TV and anime | Review specials and multi-episode files. Map anime numbering explicitly before naming it for a server. |
+| Music | Check artist, album, release and track order. Rename the file without rewriting embedded tags. |
 
-On an authorized Mac, the normal source build is:
+**Edit Metadata…** works offline. **Batch Edit Metadata…** lets you keep, set or clear shared values. Compare current and proposed paths side by side with **Standard**, **Plex**, **Jellyfin** or a custom template. [Naming examples](docs/MEDIA_SERVER_NAMING.md)
+
+<details>
+<summary><strong>Catalog setup and privacy</strong></summary>
+
+Choose the service in **Settings → Providers**. TMDb and TheTVDB use your credentials in Keychain. For music, choose iTunes or supply a real contact for MusicBrainz. The Jikan adapter uses MyAnimeList numbering. Its public service has a [retirement notice](docs/PROVIDERS.md), so keep manual editing available.
+
+Importing files starts no search. Explicit searches send the needed text or ID and request options to the selected service. Enabling posters allows requests to its image host. Media, subtitles and folder grants stay on your Mac. Switching catalogs is always your choice. Plex and Jellyfin profiles work without server access.
+
+[Provider contracts](docs/PROVIDERS.md) · [Privacy and permissions](docs/SECURITY_PRIVACY.md)
+
+</details>
+
+<details>
+<summary><strong>What changes on disk</strong></summary>
+
+**Preview Names…** is read-only. **Review Changes…** freezes the exact files, companions, paths and proposed folders. Rename in place or organize into reviewed destinations on the same writable local APFS volume. Cross-volume transfers and NAS writes are outside this workflow.
+
+Apply rechecks file identities and collisions, uses exclusive writes and records progress locally. A batch can finish partially. History supports recovery and a fresh, validated Undo. Later file changes can block Undo, and created folders remain. Keep a backup.
+
+[Rename engine](docs/RENAME_ENGINE.md) · [Destination rules](docs/ORGANIZATION.md)
+
+</details>
+
+## Build on a Mac
+
+Open [ReelFinch.xcodeproj](ReelFinch.xcodeproj/) in Xcode with a Swift 6 toolchain and the macOS SDK. Select the **ReelFinch** scheme. To check the package and build locally, run these commands from the repository root.
 
 ```sh
-./scripts/build.sh -configuration Release
+swift test --package-path Packages/ReelFinchKit
+./scripts/build.sh -configuration Release -jobs 1
 ```
 
-The resulting local app is ad-hoc signed, not a public/notarized release. Use an isolated session and synthetic media for native acceptance; do not launch a previously built app against an ordinary library during verification.
+The script targets `.build/Xcode/Build/Products/Release/ReelFinch.app` with local ad-hoc signing. Use an isolated account and disposable media for [native acceptance](docs/CLOUD_HANDOFF.md#required-mac-acceptance). A historical reference to 1.0 (16) does not establish a release for this checkout.
 
-For portable Linux checks with Swift, Python 3, `plutil`, `pkg-config` and OpenSSL development headers:
+### What has been checked
+
+**431 portable tests** passed in Debug and Release on Linux. They cover filename parsing, offline catalog responses, poster consent, subtitle ownership, rename planning and in-memory recovery. A 10,000-file fixture pairs 5,000 videos with 5,000 subtitles.
+
+<details>
+<summary><strong>Run the portable checks</strong></summary>
+
+Use Swift 6, Python 3, `plutil`, `pkg-config` and OpenSSL development headers. The scripts check the project files, scheme, strings, assets and Swift syntax before running the portable tests with warnings as errors.
 
 ```sh
 ./scripts/check_portable.sh debug
 ./scripts/check_portable.sh release
 ```
 
-## Validation snapshot
+[Exact test evidence](docs/IMPLEMENTATION_STATUS.md) · [Check script](scripts/check_portable.sh) · [Xcode project settings](ReelFinch.xcodeproj/project.pbxproj)
 
-| Exact reviewed candidate | Result |
-|---|---|
-| Portable test selection (Linux) | **353 passed** across 233 Domain, 89 Providers and 31 in-memory FileSystem tests |
-| Clean Debug and Release | All 353 passed in both configurations with compiler warnings treated as errors |
-| Synthetic episode searches | 10,000 filenames grouped into 100 distinct searches, preserving all 10,000 file IDs in order. No network requests. |
-| Native APFS, GUI, accessibility | Not qualified by portable checks |
-| Installers / distribution | Version, signing, native startup and upgrade qualification remain open |
+</details>
 
-Read the [implementation status](docs/IMPLEMENTATION_STATUS.md) and [cloud handoff](docs/CLOUD_HANDOFF.md) for exact evidence and separately authorized native test steps. Earlier Mac reports are historical, not current runtime claims.
+**Next on Apple silicon**
 
-## Repository guide
+Build the app and UI tests, inspect the poster picker with keyboard navigation and VoiceOver, then verify Keychain and APFS recovery on disposable volumes. Live catalog terms and artwork attribution, minimum-OS and Intel compatibility, upgrades, signing and distribution each need separate qualification.
 
-- [ReelFinch](ReelFinch/) • native application and resources.
-- [ReelFinchKit](Packages/ReelFinchKit/) • Domain, Providers and FileSystem modules.
-- [Scripts](scripts/) • production build, local verification and offline portable checks.
-- [Quick start](docs/QUICK_START.md) and [organization](docs/ORGANIZATION.md) • workflow and naming contract.
-- [Architecture](docs/ARCHITECTURE.md) and [renaming engine](docs/RENAME_ENGINE.md) • implementation contracts.
-- [Brand identity](docs/BRAND.md) • original icon and artwork.
-- [Import provenance](docs/IMPORT_PROVENANCE.md) • recovered source and exact reviewed Git revisions.
+---
 
-The private source review preserves original branding and meaningful review history. No new installer, live-provider credential, real media or native release result is included.
+<div align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Midnight-Dark.png"><img src="assets/brand/variants/Midnight-Light.png" width="34" height="34" alt="Midnight"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Copper-Dark.png"><img src="assets/brand/variants/Copper-Light.png" width="34" height="34" alt="Copper"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Forest-Dark.png"><img src="assets/brand/variants/Forest-Light.png" width="34" height="34" alt="Forest"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Plum-Dark.png"><img src="assets/brand/variants/Plum-Light.png" width="34" height="34" alt="Plum"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Graphite-Dark.png"><img src="assets/brand/variants/Graphite-Light.png" width="34" height="34" alt="Graphite"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Classic-Dark.png"><img src="assets/brand/variants/Classic-Light.png" width="34" height="34" alt="Classic"></picture>
+  <p><sub>Dock palettes from <a href="docs/BRAND.md">Settings → Appearance</a> · <a href="assets/brand/v4/ReelFinch-Default-1024.png">Original icon</a></sub></p>
+  <p>
+    <a href="ReelFinch/">Mac app</a> ·
+    <a href="Packages/ReelFinchKit/">ReelFinchKit</a> ·
+    <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+    <a href="scripts/">Scripts</a> ·
+    <a href="docs/IMPORT_PROVENANCE.md">Source history</a>
+  </p>
+</div>

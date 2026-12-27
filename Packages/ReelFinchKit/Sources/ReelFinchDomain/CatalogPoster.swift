@@ -33,8 +33,8 @@ public struct CatalogPoster: Sendable, Hashable {
         preview = best
     }
 
-    /// Bind provider and any explicit movie/series path components to the
-    /// candidate. Older TheTVDB poster paths can omit the typed record ID.
+    /// Both renditions must belong to the selected title. An episode can
+    /// use its series poster, but another item's artwork is never a fallback.
     public func belongs(to identity: CatalogIdentity) -> Bool {
         guard provider == identity.provider else { return false }
         let recordID: String
@@ -48,12 +48,31 @@ public struct CatalogPoster: Sendable, Hashable {
         default: return false
         }
         guard provider == .tvdb else { return true }
-        for url in [preview, thumbnail] {
-            let path = url.path.lowercased().split(separator: "/")
-            for index in path.indices where ["series", "movie", "movies"].contains(path[index]) {
-                guard path.indices.contains(index + 1),
-                      (path[index] == "series") == (identity.kind != .movie),
-                      path[index + 1] == recordID else { return false }
+        return [preview, thumbnail].allSatisfy {
+            Self.matchesTVDBTitle($0, series: identity.kind != .movie, recordID: recordID)
+        }
+    }
+
+    private static func matchesTVDBTitle(_ url: URL, series: Bool, recordID: String) -> Bool {
+        let path = url.path.lowercased().split(separator: "/").dropLast()
+        var foundTitle = false
+        for index in path.indices {
+            switch path[index] {
+            case "v4":
+                // Versioned routes explicitly identify their subject. Only
+                // older paths such as /banners/posters/ can omit that scope.
+                guard path.indices.contains(index + 3),
+                      ["series", "movie", "movies"].contains(path[index + 1]),
+                      ["poster", "posters"].contains(path[index + 3]) else { return false }
+            case "series", "movie", "movies":
+                guard !foundTitle, path.indices.contains(index + 1),
+                      (path[index] == "series") == series, path[index + 1] == recordID else { return false }
+                foundTitle = true
+            case "season", "seasons", "episode", "episodes", "person", "people", "persons",
+                 "actor", "actors", "character", "characters", "collection", "collections",
+                 "company", "companies", "network", "networks", "list", "lists":
+                return false
+            default: continue
             }
         }
         return true

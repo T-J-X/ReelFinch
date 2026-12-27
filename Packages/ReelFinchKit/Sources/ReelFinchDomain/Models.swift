@@ -151,6 +151,17 @@ public struct MetadataCandidate: Sendable, Codable, Hashable, Identifiable {
         case identity, title, originalTitle, year, overview, language, retrievedAt, actualTitleLanguage, catalogURL, music
     }
     public private(set) var poster: CatalogPoster?
+    /// Keep the query and the exact response that mapped it together only
+    /// for this live candidate. Neither enters metadata, plans or history.
+    package struct IMDbLookup: Sendable, Hashable {
+        package let id: String
+        package let responseID: UUID
+        package init(id: String, responseID: UUID) {
+            self.id = id
+            self.responseID = responseID
+        }
+    }
+    package var imdbLookup: IMDbLookup?
     public let identity: CatalogIdentity
     public let title: String
     public let originalTitle: String?
@@ -256,12 +267,15 @@ public struct ParsedMediaName: Sendable, Codable, Hashable {
     public let music: MusicMetadata?
     /// An unverified title for one explicitly numbered motorsport session.
     public let episodeTitleHint: String?
+    /// A pre-year Part marker may belong to the title. Only a matching catalog title settles it.
+    public let possibleSequelTitle: String?
     public init(title: String, year: Int? = nil, kind: MediaKind = .unknown, season: Int? = nil,
                 episodes: [Int] = [], edition: String? = nil, part: Int? = nil, warnings: [String] = [],
-                music: MusicMetadata? = nil, episodeTitleHint: String? = nil) {
+                music: MusicMetadata? = nil, episodeTitleHint: String? = nil, possibleSequelTitle: String? = nil) {
         self.title = title; self.year = year; self.kind = kind; self.season = season; self.episodes = episodes
         self.edition = edition; self.part = part; self.warnings = warnings
         self.music = music; self.episodeTitleHint = episodeTitleHint
+        self.possibleSequelTitle = possibleSequelTitle
     }
 }
 

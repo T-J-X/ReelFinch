@@ -17,13 +17,35 @@ struct ManualMetadataTests {
         #expect(selection.season == 0)
     }
 
-    @Test(arguments: ["1, 1", "1, two", "-1", "0", "10000"])
+    @Test(arguments: ["1, 1", "1, two", "-1", "0", "10000", "1,,3", "1,  ,3", ",1", "1,", "+1", "1 +2"])
     func invalidEpisodeNumberingCannotConfirm(episodes: String) {
         var draft = ManualMetadataDraft(kind: .episode)
         draft.title = "Series"
         draft.season = "1"
         draft.episodes = episodes
         #expect(throws: ManualMetadataError.invalidEpisodeNumbers) { try resolve(draft) }
+    }
+
+    @Test func mixedEpisodeSeparatorsPreserveTitlesAndRejectEmptySlotsInBatch() throws {
+        var draft = ManualMetadataDraft(kind: .episode)
+        draft.title = "Harbour Lights"
+        draft.season = "0"
+        draft.episodes = " 03, 01 \n 02 "
+        draft.episodeTitles = [1: "Dawn", 2: "Noon", 3: "Dusk"]
+        let selection = try resolve(draft)
+        #expect(selection.episodes.map(\.title) == ["Dawn", "Noon", "Dusk"])
+        var malformed = draft
+        malformed.episodes = "1, ,3"
+        let edit = BatchMetadataEdit(kind: .episode, changes: [.year: .set("2026")])
+        let review = edit.review(sources: [
+            BatchMetadataSource(id: UUID(), draft: draft, previous: nil),
+            BatchMetadataSource(id: UUID(), draft: malformed, previous: nil)
+        ], language: "en", order: .aired)
+        #expect(review.rows.first?.issues == [])
+        #expect(review.rows.last?.selection == nil)
+        #expect(throws: BatchMetadataEditError.invalidReview) {
+            try review.confirmedSelections(userReviewed: true)
+        }
     }
 
     @Test

@@ -36,6 +36,10 @@ When the chosen root is already the matching movie folder, series folder, season
 
 Existing title/year folders annotated with the matching confirmed TMDb or TheTVDB identity can be reused. An ID in the imported filename is only an unverified hint; it does not establish provenance. MyAnimeList IDs are not TMDb/TVDB IDs and are never written into their identifier namespaces. Jellyfin editions need special care because their filename prefix must match the exact parent folder name; an incompatible existing annotated folder can block the proposal.
 
+When two included movies have the same title and year but different IDs in the same catalog, check their matches. ReelFinch blocks placing them in one title folder. The same check applies to series across seasons. Choose distinct matching tagged folders or review the titles separately. Loose video and subtitle files are still checked for collisions. They cannot identify a folder.
+
+Only categories used by included files participate in the review. If an explicitly chosen category disappears or is replaced while ReelFinch checks its descendants, choose the destination again. A missing title inside the original category can still be proposed for creation.
+
 Filesystem discovery verifies existing components and proposes only the missing descendants. A folder that appears or changes after review is not silently adopted. Review again when the destination has changed.
 
 ## Episode order and anime

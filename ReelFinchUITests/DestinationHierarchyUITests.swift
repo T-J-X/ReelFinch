@@ -55,6 +55,16 @@ final class DestinationHierarchyUITests: XCTestCase {
         waitUntilEnabled(saveDestination)
         saveDestination.click()
         XCTAssertTrue(saveDestination.waitForNonExistence(timeout: 5))
+
+        // Keep the last edited track selected. Standard can still render a
+        // filename, but the saved hierarchy needs Plex or Jellyfin for its path.
+        let trackPath = fixture.targetURL(for: fixture.music).path
+        assertMusicComparison(fixture, name: fixture.music.newName, target: trackPath, change: "Rename & Move", in: app)
+        selectMenuItem("Standard", from: "namingPresetMenu", in: app)
+        assertMusicComparison(fixture, name: "Harbor Lights - Blue Hour.FLAC",
+                              target: "Choose Plex or Jellyfin to organize library folders.", change: "No Proposal", in: app)
+        selectMenuItem("Plex", from: "namingPresetMenu", in: app)
+        assertMusicComparison(fixture, name: fixture.music.newName, target: trackPath, change: "Rename & Move", in: app)
         try fixture.assertOriginalsUnchanged()
         try fixture.assertDestinationContainsOnlySentinel()
 
@@ -175,6 +185,17 @@ final class DestinationHierarchyUITests: XCTestCase {
         waitUntilEnabled(save)
         save.click()
         XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+    }
+
+    private func assertMusicComparison(_ fixture: HierarchyFixture, name: String, target: String,
+                                       change: String, in app: XCUIApplication) {
+        let comparison = element("workspaceComparison", in: app)
+        assertExactText(fixture.source.appending(path: fixture.music.originalName).path,
+                        on: comparison.staticTexts["currentComparisonPath"])
+        assertExactText(name, on: comparison.staticTexts["newComparisonName"])
+        assertExactText(target, on: comparison.staticTexts["newComparisonPath"])
+        let indicator = comparison.descendants(matching: .any).matching(identifier: "comparisonChangeIndicator").firstMatch
+        assertExactText(change, on: indicator)
     }
 
     private func assertReviewedPaths(_ fixture: HierarchyFixture, in app: XCUIApplication) {

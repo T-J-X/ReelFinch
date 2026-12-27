@@ -1,5 +1,9 @@
 # User-authorised scope updates
 
+## 27 December 2026 — private cloud source work
+
+Use [the active handoff](CLOUD_HANDOFF.md) for the signed review branch, cloud-only restrictions and Mac gates. The older entries below document earlier desktop sessions. Their permissions do not carry into the current session.
+
 ## 10 October 2026 — continued finish work
 
 The latest **“Carry on”** continues the user's full research, product polish and isolated native GUI/UX/UI work. Current local source/Release is **0.1.14 (15)**, with [completion results](COMPLETION_RESULTS.md). Root preserved the exact 0.1.13 source/app/documents before changes and coordinates exclusively owned worker/reviewer packets. The existing Deny/Don't Allow authority and synthetic UUID fixture limits remain. This continuation grants no installation, publication, real-media/installed-state mutation, credentials, unrelated Allow action, global permission or toolchain change. Root serializes builds and desktop activity; actual native scopes are independent of research, source review, compilation and packaging.

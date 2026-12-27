@@ -36,6 +36,7 @@ final class BatchMetadataModel {
     private var values: [BatchMetadataField: String] = [:]
     private var individualDrafts: [UUID: ManualMetadataDraft] = [:]
     @ObservationIgnored private let sources: [BatchMetadataSource]
+    @ObservationIgnored private let sourceOffsets: [UUID: Int]
     @ObservationIgnored private let language: String
     @ObservationIgnored private let order: EpisodeOrder
     @ObservationIgnored private let worker = AppStorageWorker()
@@ -48,6 +49,8 @@ final class BatchMetadataModel {
         self.kind = kind
         self.language = language
         self.order = order
+        sourceOffsets = Dictionary(rows.enumerated().map { ($0.element.id, $0.offset) },
+                                   uniquingKeysWith: { first, _ in first })
         sources = rows.map { row in
             var draft = ManualMetadataDraft(parsed: row.parsed, selection: row.metadata)
             if row.isMusic { draft.kind = .music }
@@ -62,11 +65,11 @@ final class BatchMetadataModel {
 
     /// The original per-file draft plus explicit corrections; shared edits are applied afterward.
     subscript(draftFor id: UUID) -> ManualMetadataDraft {
-        get { individualDrafts[id] ?? sources.first { $0.id == id }?.draft ?? ManualMetadataDraft(kind: kind) }
+        get { individualDrafts[id] ?? sourceOffsets[id].map { sources[$0].draft } ?? ManualMetadataDraft(kind: kind) }
         set {
-            guard !isClosed, let source = sources.first(where: { $0.id == id }), newValue.kind == kind,
+            guard !isClosed, let offset = sourceOffsets[id], newValue.kind == kind,
                   self[draftFor: id] != newValue else { return }
-            if newValue == source.draft { individualDrafts[id] = nil }
+            if newValue == sources[offset].draft { individualDrafts[id] = nil }
             else { individualDrafts[id] = newValue }
             regenerate()
         }
@@ -128,8 +131,12 @@ final class BatchMetadataModel {
         renderTask = Task { [weak self] in
             do {
                 try Task.checkCancellation()
-                let result = try await worker.run {
-                    let correctedSources = sources.map { source -> BatchMetadataSource in
+                let result = try await worker.runCancellable { flag in
+                    func checkCancellation() throws {
+                        if flag.isCancelled { throw CancellationError() }
+                    }
+                    let correctedSources = individualDrafts.isEmpty ? sources : try sources.map { source -> BatchMetadataSource in
+                        try checkCancellation()
                         guard let draft = individualDrafts[source.id] else { return source }
                         // Validate the complete proposal so shared repairs cannot lose individual corrections.
                         // The domain review keeps individual episode/track/part facts from `previous`.
@@ -147,12 +154,16 @@ final class BatchMetadataModel {
                         }
                         return BatchMetadataSource(id: source.id, draft: draft, previous: corrected ?? source.previous)
                     }
-                    let review = edit.review(sources: correctedSources, language: language, order: order,
-                        requiresSharedChange: individualDrafts.isEmpty)
-                    let originals = Dictionary(uniqueKeysWithValues: originalRows.map { ($0.id, $0) })
-                    let drafts = Dictionary(uniqueKeysWithValues: sources.map { ($0.id, $0.draft) })
-                    let rows = review.rows.compactMap { proposed -> BatchMetadataPreviewRow? in
-                        guard let original = originals[proposed.id], let draft = drafts[proposed.id] else { return nil }
+                    let review = try edit.review(sources: correctedSources, language: language, order: order,
+                        requiresSharedChange: individualDrafts.isEmpty, checkCancellation: checkCancellation)
+                    // Review returns one proposal per source in input order. Never
+                    // silently omit a missing row or display it against another file.
+                    guard review.rows.count == sources.count else { throw BatchMetadataEditError.invalidReview }
+                    let rows = try review.rows.enumerated().map { offset, proposed -> BatchMetadataPreviewRow in
+                        try checkCancellation()
+                        let original = originalRows[offset]
+                        guard original.id == proposed.id else { throw BatchMetadataEditError.invalidReview }
+                        let draft = sources[offset].draft
                         return BatchMetadataPreviewRow(id: proposed.id, currentName: original.currentName,
                             currentMetadata: Self.summary(draft), proposedMetadata: Self.summary(proposed.draft),
                             issues: proposed.issues, usesFilenameHints: original.metadata == nil,

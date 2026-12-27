@@ -37,12 +37,15 @@ public actor RenameCoordinator {
     }
 
     /// Freezes exact existing ancestors and missing directory components without mutating media or folders.
+    /// A selected category must still be the same directory each time a path traverses it.
     public func resolveDestinations(root: URL, rootID: UUID, requestedPaths: [[String]],
+                                    requiredDirectories: [RenameDestination] = [],
                                     cancellation: FileOperationCancellation = FileOperationCancellation()) async throws -> DestinationInventory {
         try begin(); defer { busy = false }
         return try await withTaskCancellationHandler {
             try await worker.run {
-                try DestinationDiscovery.resolve(root: root, rootID: rootID, requestedPaths: requestedPaths, cancellation: cancellation)
+                try DestinationDiscovery.resolve(root: root, rootID: rootID, requestedPaths: requestedPaths,
+                    requiredDirectories: requiredDirectories, cancellation: cancellation)
             }
         } onCancel: { cancellation.cancel() }
     }

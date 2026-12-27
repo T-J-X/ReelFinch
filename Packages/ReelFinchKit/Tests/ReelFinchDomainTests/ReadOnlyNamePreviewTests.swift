@@ -7,6 +7,80 @@ struct ReadOnlyNamePreviewTests {
     let fixtures = DomainFixtures()
     let titleless = NamingPolicy(episodeTemplate: .episodeWithoutTitle)
 
+    @Test func cancelledComparisonsNeverInstallPartialHintsOrSuppressReviewIssues() throws {
+        let files = (1...20).flatMap { index -> [FileSnapshot] in
+            let stem = "Harbour.S01E\(index)"
+            return [fixtures.file(stem + ".mp4", inode: UInt64(100 + index * 2)),
+                    fixtures.file(stem + ".en.SRT", kind: .sidecar, inode: UInt64(101 + index * 2))]
+        }
+        let selected = Set(files.filter { $0.kind == .video }.map(\.id))
+        var boundaries = 0
+        let complete = ReadOnlyNamePreview.make(files: files, selections: [:], selectedIDs: selected,
+                                                policy: titleless) { boundaries += 1 }
+        #expect(complete.count == files.count)
+        #expect(complete.allSatisfy { $0.usesFilenameHints && $0.proposedName != nil && $0.issues.isEmpty })
+        try #require(boundaries > files.count)
+        for stop in [1, 5, boundaries / 2, boundaries] {
+            var checked = 0
+            #expect(throws: CancellationError.self) {
+                try ReadOnlyNamePreview.make(files: files, selections: [:], selectedIDs: selected, policy: titleless) {
+                    checked += 1
+                    if checked == stop { throw CancellationError() }
+                }
+            }
+            #expect(checked == stop)
+        }
+        let retry = ReadOnlyNamePreview.make(files: files, selections: [:], selectedIDs: selected, policy: titleless)
+        #expect(retry.map(\.id) == complete.map(\.id))
+        #expect(retry.map(\.destinationRelativePath) == complete.map(\.destinationRelativePath))
+        let review = fixtures.plan(files: files, selections: [:], selectedIDs: selected, policy: titleless)
+        #expect(review.validateDigest() && !review.canApply && review.entries.isEmpty)
+        #expect(Set(review.issues.compactMap(\.fileID)) == selected)
+    }
+
+    @Test(arguments: [false, true])
+    func cancellationInterruptsRetainedSubtitleMatching(review: Bool) throws {
+        let video = fixtures.file("Old.mkv")
+        let selections = [video.id: MetadataSelection(kind: .movie, title: "New", year: 2020)]
+        let parent = RenameDestination(rootID: fixtures.rootID, parentComponents: [], parentIdentity: video.parentIdentity)
+        func inventory(_ ext: String) -> [DestinationOccupant] {
+            (0..<64).map { index in
+                let stem = index == 0 ? "Old" : "Unrelated.\(index)"
+                return DestinationOccupant(destination: parent, leafName: "\(stem).en.forced.\(ext)")
+            }
+        }
+        func messages(_ occupants: [DestinationOccupant], _ check: () throws -> Void) rethrows -> [String] {
+            if review {
+                return try RenamePlanner.plan(rootID: fixtures.rootID, generation: fixtures.generation, files: [video],
+                    selections: selections, selectedIDs: [video.id], destinationOccupants: occupants,
+                    checkCancellation: check).issues.map(\.message)
+            }
+            return try ReadOnlyNamePreview.make(files: [video], selections: selections, selectedIDs: [video.id],
+                policy: NamingPolicy(), destinationOccupants: occupants, checkCancellation: check).flatMap(\.issues)
+        }
+
+        // An equal inventory of ordinary files isolates the extra two subtitle passes.
+        // Stop beyond the entire pair index, partway through the owner checks.
+        var ordinaryChecks = 0
+        let ordinary = messages(inventory("txt")) { ordinaryChecks += 1 }
+        #expect(ordinary.isEmpty)
+        let subtitles = inventory("srt")
+        let stop = ordinaryChecks + subtitles.count + subtitles.count / 2
+        var checks = 0
+        #expect(throws: CancellationError.self) {
+            try messages(subtitles) {
+                checks += 1
+                if checks == stop { throw CancellationError() }
+            }
+        }
+        #expect(checks == stop)
+        let frozen = RenamePlanner.plan(rootID: fixtures.rootID, generation: fixtures.generation, files: [video],
+            selections: selections, selectedIDs: [video.id], destinationOccupants: subtitles)
+        #expect(frozen.validateDigest() && frozen.issues.map(\.code) == ["companionOwner"])
+        let retry = messages(subtitles) {}
+        #expect(retry == frozen.issues.map(\.message))
+    }
+
     @Test
     func `Filename hints compare ten episodes without confirming metadata`() {
         let files = (1...10).map { number in

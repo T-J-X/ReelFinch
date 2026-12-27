@@ -30,6 +30,44 @@ struct DestinationExecutionTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.journals.path).isEmpty)
     }
 
+    @Test("A chosen category must still exist with its original identity before planning a descendant", arguments: [false, true])
+    func selectedCategoryMustSurviveResolution(replaced: Bool) async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        try fixture.write("Inbox/One.mkv", contents: "source fixture")
+        try fixture.write("Movies/Marker.txt", contents: "chosen folder")
+        let engine = RenameCoordinator(journalDirectory: fixture.journals)
+        let rootID = UUID()
+        let inventory = try await engine.destinationInventory(root: fixture.root, rootID: rootID)
+        let chosen = try #require(inventory.directories.first { $0.destination.parentComponents == ["Movies"] }?.destination)
+        let identity = try #require(chosen.parentIdentity)
+        let path = ["Movies", "North Pier (2024)"]
+        let control = try await engine.resolveDestinations(root: fixture.root, rootID: rootID,
+            requestedPaths: [path], requiredDirectories: [chosen])
+        #expect(control.plannedDirectories == [.init(rootID: rootID, components: path,
+            ancestorComponents: ["Movies"], ancestorIdentity: identity)])
+        #expect(!fixture.exists("Movies/North Pier (2024)"))
+
+        try FileManager.default.moveItem(at: fixture.root.appendingPathComponent("Movies"),
+            to: fixture.root.appendingPathComponent("Displaced"))
+        if replaced { try fixture.write("Movies/Marker.txt", contents: "replacement folder") }
+        let error = await #expect(throws: FileSystemError.self) {
+            try await engine.resolveDestinations(root: fixture.root, rootID: rootID,
+                requestedPaths: [path], requiredDirectories: [chosen])
+        }
+        guard case .failure? = error else {
+            Issue.record("The stale category must block resolution of its descendant.")
+            return
+        }
+        #expect(fixture.exists("Movies") == replaced)
+        #expect(!fixture.exists("Movies/North Pier (2024)"))
+        #expect(!fixture.exists("Displaced/North Pier (2024)"))
+        #expect(try fixture.contents("Inbox/One.mkv") == "source fixture")
+        #expect(try fixture.contents("Displaced/Marker.txt") == "chosen folder")
+        if replaced { #expect(try fixture.contents("Movies/Marker.txt") == "replacement folder") }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.journals.path).isEmpty)
+    }
+
     @Test("Cross-directory dependency cycles stage every source before publishing")
     func crossDirectoryCycleAndUndo() async throws {
         let fixture = try FileSystemFixture()
@@ -61,6 +99,39 @@ struct DestinationExecutionTests {
         #expect(try await engine.execute(roots: roots, plan: inverse).isComplete)
         #expect(try fixture.contents("Inbox/One.mkv") == "first identity")
         #expect(try fixture.contents("Library/Two.mkv") == "second identity")
+    }
+
+    @Test("A subtitle arriving after review keeps its existing video as its only owner")
+    func lateDestinationSubtitleAfterReview() async throws {
+        let fixture = try FileSystemFixture()
+        defer { fixture.remove() }
+        try fixture.write("Inbox/One.mkv", contents: "incoming video")
+        try fixture.write("Library/New.mp4", contents: "existing video")
+        let engine = RenameCoordinator(journalDirectory: fixture.journals)
+        let (plan, roots) = try await movingPlan(engine: engine, fixture: fixture)
+        let incomingID = try #require(plan.entries.first?.source.id)
+        try #require(try await engine.preflight(roots: roots, plan: plan).isEmpty)
+
+        try fixture.write("Library/Other.en.srt", contents: "unrelated subtitle")
+        try #require(try await engine.preflight(roots: roots, plan: plan).isEmpty)
+        try fixture.write("Library/New.en.forced.SRT", contents: "existing video subtitle")
+        let issues = try await engine.preflight(roots: roots, plan: plan)
+        #expect(issues.map(\.code) == ["companionOwner"])
+        #expect(issues.first?.fileID == incomingID)
+        let error = await #expect(throws: FileSystemError.self) {
+            try await engine.execute(roots: roots, plan: plan)
+        }
+        guard case let .blocked(blockers)? = error else {
+            Issue.record("Apply must reject ambiguous subtitle ownership before opening a journal.")
+            return
+        }
+        #expect(blockers == issues)
+        #expect(try await engine.history().isEmpty)
+        #expect(!fixture.exists("Library/New.mkv"))
+        #expect(try fixture.contents("Inbox/One.mkv") == "incoming video")
+        #expect(try fixture.contents("Library/New.mp4") == "existing video")
+        #expect(try fixture.contents("Library/Other.en.srt") == "unrelated subtitle")
+        #expect(try fixture.contents("Library/New.en.forced.SRT") == "existing video subtitle")
     }
 
     @Test("A destination created after review is never overwritten during a cross-folder move")

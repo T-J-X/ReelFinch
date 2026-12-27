@@ -6,6 +6,32 @@ import ReelFinchDomain
 struct ScanMembershipTests {
     private let fixture = DomainFixtures()
 
+    @Test(arguments: [("Pier (2020) {tmdb-42}.mkv", "Pier (2020) {tmdb-84}.mkv"),
+                      ("Café (2019).mp4", "Cafe\u{301} (2019).mp4"), ("Film.MKV", "Film.mkv")])
+    func aChangedLeafRetiresOnlyTransientSearchEvidence(before: String, after: String) {
+        let file = fixture.file(before)
+        let same = FileSnapshot(id: file.id, rootID: file.rootID, relativeComponents: ["New", before],
+                                identity: file.identity, parentIdentity: fixture.identity(inode: 52))
+        let renamed = FileSnapshot(id: file.id, rootID: file.rootID, relativeComponents: ["New", after],
+                                   identity: file.identity, parentIdentity: same.parentIdentity)
+        var membership = ScanMembership()
+        #expect(membership.observe([file], includeNew: true).renamed.isEmpty)
+        #expect(membership.observe([same], includeNew: true).renamed.isEmpty)
+        let changed = membership.observe([renamed], includeNew: false)
+        #expect(changed.included == [file.id])
+        #expect(changed.invalidated.isEmpty)
+        #expect(changed.renamed == [file.id])
+        // Progress and the complete scan may report the same leaf twice.
+        #expect(membership.observe([renamed], includeNew: true).renamed.isEmpty)
+        membership.setIncluded(false, for: [file.id])
+        let reverted = membership.observe([file], includeNew: true)
+        #expect(reverted.included.isEmpty && reverted.renamed == [file.id])
+        let replacement = FileSnapshot(id: file.id, rootID: file.rootID, relativeComponents: [after],
+                                       identity: fixture.identity(inode: 99), parentIdentity: file.parentIdentity)
+        let replaced = membership.observe([replacement], includeNew: true)
+        #expect(replaced.invalidated == [file.id] && replaced.renamed.isEmpty)
+    }
+
     @Test
     func interruptedFolderRescanDoesNotTreatPreviouslyExcludedFilesAsNew() {
         let files = (0..<260).map { fixture.file("File-\($0).mkv", inode: UInt64($0 + 100)) }

@@ -7,6 +7,7 @@ public struct ScanMembership: Sendable {
         let root: UUID
         let identity: FileIdentity
         let kind: FileKind
+        let leaf: String
 
         func stillMatches(_ file: FileSnapshot) -> Bool {
             root == file.rootID && kind == file.kind &&
@@ -19,6 +20,9 @@ public struct ScanMembership: Sendable {
         public let included: Set<UUID>
         /// A stable scanner ID alone cannot authorize reuse of an earlier metadata review.
         public let invalidated: Set<UUID>
+        /// The file still matches, but its old name can no longer identify
+        /// a transient search. Keep inclusion and confirmed metadata.
+        public let renamed: Set<UUID>
     }
 
     private var observations: [UUID: Observation] = [:]
@@ -42,17 +46,22 @@ public struct ScanMembership: Sendable {
                                  importedIDs: Set<UUID>? = nil) -> Result {
         var included: Set<UUID> = []
         var invalidated: Set<UUID> = []
+        var renamed: Set<UUID> = []
         for file in files {
-            if let previous = observations[file.id], !previous.stillMatches(file) {
-                invalidated.insert(file.id)
-                choices[file.id] = false
+            if let previous = observations[file.id] {
+                if !previous.stillMatches(file) {
+                    invalidated.insert(file.id)
+                    choices[file.id] = false
+                } else if !previous.leaf.utf8.elementsEqual(file.leafName.utf8) {
+                    renamed.insert(file.id)
+                }
             }
-            observations[file.id] = Observation(root: file.rootID, identity: file.identity, kind: file.kind)
+            observations[file.id] = Observation(root: file.rootID, identity: file.identity, kind: file.kind, leaf: file.leafName)
             let chosen = importedIDs?.contains(file.id) ?? choices[file.id] ?? includeNew
             let include = file.kind != .sidecar && file.identity.linkCount == 1 && chosen
             choices[file.id] = include
             if include { included.insert(file.id) }
         }
-        return Result(included: included, invalidated: invalidated)
+        return Result(included: included, invalidated: invalidated, renamed: renamed.subtracting(invalidated))
     }
 }

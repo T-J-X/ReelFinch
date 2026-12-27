@@ -9,8 +9,8 @@ struct RenameReviewSheet: View {
     @State private var metadataEvidencePresented = false
 
     var body: some View {
-        let selectedRow = model.previewRows.first { $0.id == selectedID }
-        let changes = model.previewPlan.map(ReviewedFileChanges.init)
+        let selectedRow = model.previewRow(for: selectedID)
+        let changes = model.previewChanges
         VStack(alignment: .leading, spacing: 0) {
             RenameReviewHeader(title: model.previewTitle, fileCount: model.previewRows.count,
                 changes: changes, isUndo: model.previewIsUndo, isRecovery: model.previewIsRecovery,
@@ -162,6 +162,7 @@ private struct ReviewIssueCard: View {
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
+                    .accessibilityIdentifier("reviewIssueSourcePath")
             }
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -248,6 +249,7 @@ struct ReviewChangeIndicator: View {
         Label(title, systemImage: !hasProposal ? "questionmark.circle" : (changesDirectory ? "folder" : (changesName ? "arrow.right.circle" : "equal.circle")))
             .font(.caption)
             .foregroundStyle(indicatorColor)
+            .accessibilityLabel(Text(title))
     }
 
     private var indicatorColor: Color {
@@ -585,9 +587,11 @@ struct FileLocationComparisonPanel: View {
                                 isSidecar: isSidecar, isHistory: isHistory, metadataEvidencePresented: metadataEvidencePresented)
                                 .layoutPriority(1)
                         }
-                        ReviewChangeIndicator(changesName: nameChanges, changesDirectory: folderChanges, hasProposal: newName != nil)
+                        ReviewChangeIndicator(changesName: nameChanges, changesDirectory: folderChanges,
+                                              hasProposal: newName != nil && newPath != nil)
                             .opacity(currentName == nil ? 0 : 1)
                             .accessibilityHidden(currentName == nil)
+                            .accessibilityIdentifier("comparisonChangeIndicator")
                     }
                     HStack(alignment: .top, spacing: 12) {
                         ReviewLocationPane(nameLabel: isHistory ? "Original Name" : "Current Name",

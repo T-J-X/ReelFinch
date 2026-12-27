@@ -24,7 +24,7 @@ public struct TMDbProvider: MetadataProvider {
         if let year = query.year { parameters.append(.init(name: movie ? "year" : "first_air_date_year", value: String(year))) }
         if movie, let region = query.region { parameters.append(.init(name: "region", value: region)) }
         let payload = try await get("/search/\(movie ? "movie" : "tv")", query: parameters, ttl: policy.searchTTL)
-        return try await payload.validated(by: client) {
+        return try await payload.validatedCandidates(by: client) {
             let result = try decodeProvider(SearchResults.self, from: payload)
             return try result.results.map { try candidate($0, movie: movie, language: query.language, fetchedAt: payload.fetchedAt) }
         }
@@ -32,16 +32,30 @@ public struct TMDbProvider: MetadataProvider {
 
     /// Fetch an exact movie or series candidate. Episode lookups take the parent series ID.
     public func lookupRecord(id: String, kind: MediaKind, language: String = "en") async throws -> MetadataCandidate {
+        try await detail(id: id, kind: kind, language: language, lookup: nil)
+    }
+
+    private func detail(id: String, kind: MediaKind, language: String,
+                        lookup: MetadataCandidate.IMDbLookup?) async throws -> MetadataCandidate {
         guard capabilities.mediaKinds.contains(kind) else { throw ProviderError.unsupportedLookup }
         let id = try canonicalRecordID(id)
         try validateCatalogLanguage(language)
         let movie = kind == .movie
         let payload = try await get("/\(movie ? "movie" : "tv")/\(id)", query: [.init(name: "language", value: language)], ttl: policy.detailTTL)
-        return try await payload.validated(by: client) {
+        let (resolved, externalID) = try await payload.validated(by: client) {
             let detail = try decodeProvider(Record.self, from: payload)
             guard String(detail.id) == id else { throw ProviderError.malformedResponse }
-            return try candidate(detail, movie: movie, language: language, fetchedAt: payload.fetchedAt)
+            return (try candidate(detail, movie: movie, language: language, fetchedAt: payload.fetchedAt),
+                    nonempty(detail.imdb_id))
         }
+        if let lookup, let externalID, lookup.id != externalID {
+            // Either side of the mapping can be stale. Repeating Search or
+            // retrying this selection must be able to read corrected evidence.
+            await client.discard(responseIDs: [lookup.responseID, payload.responseID])
+            try Task.checkCancellation()
+            throw ProviderError.malformedResponse
+        }
+        return resolved
     }
 
     public func resolve(_ candidate: MetadataCandidate, season: Int? = nil, episodeNumbers: [Int] = [],
@@ -53,7 +67,7 @@ public struct TMDbProvider: MetadataProvider {
             throw ProviderError.invalidRequest
         }
         let season = kind == .movie ? nil : try validateEpisodes(season: season, numbers: episodeNumbers, order: order)
-        let resolved = try await lookupRecord(id: id, kind: kind, language: language)
+        let resolved = try await detail(id: id, kind: kind, language: language, lookup: candidate.imdbLookup)
         guard let season else {
             return MetadataSelection(kind: .movie, title: resolved.title, year: resolved.year, language: language,
                                      provenance: .catalog(identity: resolved.identity, retrievedAt: resolved.retrievedAt), confirmed: false,
@@ -63,18 +77,21 @@ public struct TMDbProvider: MetadataProvider {
         let episodes = try await seasonPayload.validated(by: client) {
             let seasonRecord = try decodeProvider(Season.self, from: seasonPayload)
             guard seasonRecord.season_number == season else { throw ProviderError.malformedResponse }
-            var episodes: [EpisodeMetadata] = []
+            // Every number and ID must map to exactly one record, even when
+            // the user is resolving episodes in separate files one at a time.
+            var byNumber: [Int: Episode] = [:]
             var identifiers: Set<Int> = []
-            for number in episodeNumbers.sorted() {
+            for record in seasonRecord.episodes {
                 try Task.checkCancellation()
-                let matches = seasonRecord.episodes.filter { $0.episode_number == number && $0.season_number == season }
-                guard matches.count == 1, let record = matches.first, record.id > 0 else { throw ProviderError.missingEpisode }
-                guard record.show_id == nil || record.show_id == Int(id), identifiers.insert(record.id).inserted else {
-                    throw ProviderError.malformedResponse
-                }
-                episodes.append(EpisodeMetadata(number: number, title: nonempty(record.name), id: String(record.id)))
+                guard record.id > 0, record.season_number == season,
+                      record.show_id == nil || record.show_id == Int(id),
+                      identifiers.insert(record.id).inserted,
+                      byNumber.updateValue(record, forKey: record.episode_number) == nil else { throw ProviderError.malformedResponse }
             }
-            return episodes
+            return try episodeNumbers.sorted().map { number in
+                guard let record = byNumber[number] else { throw ProviderError.missingEpisode }
+                return EpisodeMetadata(number: number, title: nonempty(record.name), id: String(record.id))
+            }
         }
         let identity = CatalogIdentity(provider: identity, kind: .episode, recordID: id, seriesID: id,
                                        episodeIDs: episodes.compactMap(\.id), order: .aired, orderRawValue: "aired")
@@ -97,10 +114,15 @@ public struct TMDbProvider: MetadataProvider {
         }
         let payload = try await get("/find/\(id)", query: [.init(name: "external_source", value: namespace == .imdb ? "imdb_id" : "tvdb_id"),
                                                          .init(name: "language", value: language)], ttl: policy.detailTTL)
-        return try await payload.validated(by: client) {
+        return try await payload.validatedCandidates(by: client) {
             let result = try decodeProvider(FindResults.self, from: payload)
-            return try (kind == .movie ? result.movie_results : result.tv_results).map {
-                try candidate($0, movie: kind == .movie, language: language, fetchedAt: payload.fetchedAt)
+            return try (kind == .movie ? result.movie_results : result.tv_results).map { record in
+                var match = try candidate(record, movie: kind == .movie, language: language, fetchedAt: payload.fetchedAt)
+                if namespace == .imdb {
+                    if let supplied = nonempty(record.imdb_id), supplied != id { throw ProviderError.malformedResponse }
+                    match.imdbLookup = .init(id: id, responseID: payload.responseID)
+                }
+                return match
             }
         }
     }
@@ -132,6 +154,7 @@ public struct TMDbProvider: MetadataProvider {
     private struct Record: Decodable {
         let id: Int
         let media_type: String?
+        let imdb_id: String?
         let poster_path: Poster?
         let title: String?; let name: String?; let original_title: String?; let original_name: String?
         let release_date: String?; let first_air_date: String?; let overview: String?; let original_language: String?

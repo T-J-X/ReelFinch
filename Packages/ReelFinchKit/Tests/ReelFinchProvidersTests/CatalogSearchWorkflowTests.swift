@@ -25,6 +25,72 @@ private actor WorkflowTransport: ProviderHTTPTransport {
 
 @Suite("Catalog requests through reviewed library names")
 struct CatalogSearchWorkflowTests {
+    @Test func movieLeafHintsRespectTheSelectedNumericNamespace() throws {
+        let examples: [(String, ProviderID, ProviderID)] = [
+            ("North Pier (1999) {TmDb-42}.MkV", .tmdb, .tvdb),
+            ("North Pier (1999) [TVDBid-42].mp4", .tvdb, .tmdb)
+        ]
+        for (leaf, provider, foreign) in examples {
+            let hint = CatalogSearchRequest.movieIDHint(forLeafName: leaf, provider: provider, language: "fr-FR")
+            let expected = try CatalogSearchRequest(provider: provider, kind: .movie, field: .recordID,
+                                                    value: "42", language: "fr-FR")
+            #expect(hint == expected)
+            #expect(CatalogSearchRequest.movieIDHint(forLeafName: leaf, provider: foreign, language: "en") == nil)
+            #expect(CatalogSearchRequest.movieIDHint(forLeafName: leaf, provider: provider, language: "en/42") == nil)
+        }
+    }
+
+    @Test(arguments: [
+        "North Pier {tmdb-1999}.mkv", "North Pier (1999) S00E01 {tmdb-42}.mkv",
+        "North Pier (1999) S01E00 [imdbid-tt0000042].mkv", "North Pier (1999) {tmdb-42}.flac",
+        "North Pier (1999) {tmdb-42}.srt", "North Pier (1999) {tmdb-42}.txt",
+        "/Movies/North Pier (1999) {tmdb-42}.mkv", #"Movies\North Pier (1999) {tmdb-42}.mkv"#,
+        "North Pier (1999) {tmdb-42} [tmdbid-42].mkv", "North Pier (1999) [tvdbid-9] {tmdb-42}.mkv",
+        "North Pier (1999) {tmdb-042}.mkv", "North Pier (1999) [tvdbid-0].mkv",
+        "North Pier (1999) [imdbid-0000042].mkv", "North Pier (1999) (tmdb-42].mkv",
+        "North Pier (1999) {edition-Restored [tmdbid-42]}.mkv",
+        "North Pier (1999) {edition-Cut {tmdb-42}}.mkv", "North Pier (1999) {EDITION-Cut [tmdbid-42].mkv",
+        "North Pier (1999) [tmdbid-2024}.mkv", "North Pier (1999) {tmdb-42} [tmdb-3.mp4",
+        "North Pier (1999) {tmdb- 42}.mkv", "North Pier (1999) [tmdbid-42 S01E02].mkv",
+        "North Pier (1999) {tmdb-42}\n.mkv", "Unknown {tmdb-42}.mp4"
+    ])
+    func ambiguousOrNonMovieLeavesOfferNoID(leaf: String) {
+        for provider in [ProviderID.tmdb, .tvdb] {
+            #expect(CatalogSearchRequest.movieIDHint(forLeafName: leaf, provider: provider, language: "en") == nil)
+        }
+    }
+
+    @Test func imdbMovieHintWaitsForSearchAndNeverFallsBackToSeriesOrTitle() async throws {
+        let leaf = "Private Guess (1999) (IMDbID-TT0000042).mov"
+        let transport = WorkflowTransport([
+            "/3/find/tt0000042": #"{"movie_results":[],"tv_results":[{"id":42,"name":"Series only"}]}"#,
+            "/v4/login": #"{"data":{"token":"dummy-session"}}"#,
+            "/v4/search/remoteid/tt0000042": #"{"data":[{"series":{"id":42,"name":"Series only"}}]}"#
+        ])
+        let catalogs: [any MetadataProvider] = [
+            TMDbProvider(token: "dummy-fixture-token", transport: transport),
+            TVDBProvider(apiKey: "dummy-api-key", transport: transport)
+        ]
+        let drafts = try catalogs.map { catalog in
+            let hint = CatalogSearchRequest.movieIDHint(forLeafName: leaf, provider: catalog.identity, language: "en")
+            let expected = try CatalogSearchRequest(provider: catalog.identity, kind: .movie, field: .imdbID,
+                                                    value: "tt0000042", language: "en")
+            #expect(hint == expected)
+            return try #require(hint)
+        }
+        #expect(CatalogSearchRequest.movieIDHint(forLeafName: leaf, provider: .jikan, language: "en") == nil)
+        #expect(await transport.requests.isEmpty)
+        for (draft, catalog) in zip(drafts, catalogs) {
+            let results = try await draft.search(using: catalog)
+            #expect(results.candidates.isEmpty)
+        }
+        let requests = await transport.requests
+        #expect(requests.map(\.url.path) == ["/3/find/tt0000042", "/v4/login", "/v4/search/remoteid/tt0000042"])
+        #expect(requests.map(\.method) == ["GET", "POST", "GET"])
+        #expect(requests.compactMap(\.url.query) == ["external_source=imdb_id&language=en"])
+        #expect(requests.filter { $0.method == "GET" }.allSatisfy { $0.body == nil })
+    }
+
     @Test(arguments: [NamingPreset.plex, .jellyfin])
     func movieIDDisclosesOnlyTheRecordAndLocaleUntilReview(preset: NamingPreset) async throws {
         let source = "Private.Guess.1999.MkV"

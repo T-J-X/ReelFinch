@@ -1,6 +1,68 @@
 # ReelFinch implementation status
 
-> **26 December 2026.** See the [cloud handoff](CLOUD_HANDOFF.md) for the reviewed source and current verification. The recovered `Info.plist` declares 0.1.14 (15). The earlier Mac results below apply only to their recorded inputs. No current Mac build or installer has been verified.
+> **27 December 2026.** The [cloud handoff](CLOUD_HANDOFF.md) identifies the signed review head, portable checks and outstanding [Mac acceptance](CLOUD_HANDOFF.md#required-mac-acceptance). The recovered project declares 0.1.14 (15). No Mac binary or installer has been qualified for this source.
+
+## Safe stopping points and catalog corrections · 27 December 2026
+
+When two movies trade names across file formats, Stop now keeps each subtitle with its owner by finishing the dependent moves together. Apply checks for new subtitles before staging and during the group. A conflict can leave an interrupted group for review in History. The file comparison shows **No Proposal** when a filename has no valid destination.
+
+TMDb lookup rejects conflicting IMDb identities. A fresh attempt can use corrected mapping and detail responses. Missing episodes and seasons now let a later search refresh the relevant TMDb season or TheTVDB details and pages. Tests use injected catalog replies.
+
+On Debian 13 x86_64 with Swift 6.4.4, `./scripts/check_portable.sh debug` and `./scripts/check_portable.sh release` each passed **431 tests** (271 Domain, 112 Providers, 48 portable FileSystem). Both checked the scheme, 1,088 English strings, 28 image references in 12 manifests and 136 Swift sources.
+
+Across 124 synthetic layouts, 102 of 374 earlier stopping points broke companion ownership. All 264 remaining stopping points preserved it. Independent rescans agreed on when to stop or continue for 1,152 late arrivals in 104 layouts. Simulated execution passed 30 group-boundary, 36 mid-group and 21 mixed-swap checks. A single-folder rotation of 60 movies and 60 tracks used 121 simultaneous simulated file and directory handles, down from 360. With a limit of 80, it stopped before recording a move intent or changing a name.
+
+The arm64 macOS syntax pass succeeded. `./scripts/build.sh -configuration Release -jobs 1` exited 127 because this host lacks `xcodebuild`. See [Mac acceptance](CLOUD_HANDOFF.md#required-mac-acceptance) for native type checking, SwiftUI and VoiceOver, real descriptor limits, APFS timing, interruption and recovery, and separately authorized catalog checks.
+
+## Poster choices and large reviews · 27 December 2026
+
+The first opt-in can now use a match confirmed with posters off. A search completing after opt-in can display its own result. Clearing the cache or revoking consent invalidates in-flight artwork. Local choices follow verified moves and can be released individually when a shallow scan omits their videos. Filename checks now distinguish a matching sequel title from an explicit split and flag more incomplete TV lists.
+
+On Debian 13 x86_64 with Swift 6.4.4, clean runs of `./scripts/check_portable.sh debug` and `./scripts/check_portable.sh release` each passed **409 tests** (271 Domain, 103 Providers, 35 portable FileSystem). They checked 1,088 English strings, 28 image references in 12 manifests and 135 Swift sources. The private handoff binds the patch and logs to its exact Git tree.
+
+Offline probes passed 44 consent and 35 local-choice checks. The review worker passed 84 checks. A further 180 assertions covered 15 Apply scenarios including stale generations, moved roots, duplicate clicks and cancellation. The coordinator recorded eligible deliveries and stopped before any file operation. These checks used synthetic grants, image tokens and catalog responses.
+
+The worker now prepares rows and validity once per frozen review. On 4,000 synthetic rows, the median time for 20 checked selection lookups, totals and Apply eligibility fell from **4,317 ms to 0.016 ms** across three warm Release samples. For 5,000 proposed folders, one membership pass took **2.164 s** with the previous predicate and **0.0064 s** including index construction. Both measurements exclude native rendering, disk access and execution. A real Mac must still verify sheet opening, scrolling, ImageIO, VoiceOver and APFS behavior.
+
+## Reliable batch review, rescans and catalog retries · 27 December 2026
+
+A renamed file keeps its confirmed choices while searches for its previous name expire. Editing a proposal, changing an exclusion or revising the destination clears old conflicts for both peers. The next review rechecks the included set. Batch validation catches gaps in episode lists. TheTVDB retries remove all implicated pages when episode evidence disagrees.
+
+The planner blocks colliding records from the same catalog in a shared title folder. Choosing an existing category binds its identity throughout discovery. In synthetic tests, removing or replacing the category previously succeeded at two different times. All four now stop, and changing an excluded category leaves the active review intact. An unchanged category can still receive a new title folder.
+
+Clean Linux runs of `./scripts/check_portable.sh debug` and `./scripts/check_portable.sh release` each passed **404 tests** (268 Domain, 103 Providers, 33 portable FileSystem). Both checked 1,086 English keys, 28 image references in 12 manifests and 135 Swift source files. Offline app probes checked superseded previews, current row conflicts and both ordinary and limited imports. Cancelling a 32-file batch after the first proposal stopped both obsolete workers at one formatted row. Cancelled and stale reviews made zero simulated preflight calls.
+
+Across five warm Release runs, the median time for **Preview Names** fell from **1.728 s to 1.166 s** on this Debian x86_64 host. Each run rendered 5,000 synthetic episode names and their 5,000 subtitles. Every display row matched its confirmed, digest-validated review. This measures in-memory comparison only. Folder enumeration, native UI and Apple silicon performance remain unmeasured.
+
+The Apple silicon syntax check passed. `./scripts/build.sh -configuration Release -jobs 1` exited 127 because this host lacks `xcodebuild`. The [native procedure](CLOUD_HANDOFF.md#required-mac-acceptance) includes the two-file conflict filter, discovery after category replacement and the earlier poster, subtitle and recovery checks. No Mac app, APFS result or live provider is qualified here.
+
+## Poster sessions, companion ownership and scan speed · 27 December 2026
+
+Table and Dual Rail now show the same eligible poster. Disabling online artwork invalidates old consumers and queued requests. Retiring downloads still count toward the three-transfer limit. Checks reject explicit TheTVDB season, episode and person artwork for a title.
+
+Review retains the offending subtitle path and links it to the video that can be edited. The planner and preflight check for a companion losing its owner or an extra VobSub half appearing after review. A late orphan with no earlier unique owner remains outside the operation. Split parts following a year survive a Plex or Jellyfin rename and reimport without changing a sequel title.
+
+Both `./scripts/check_portable.sh debug` and `./scripts/check_portable.sh release` passed **389 portable tests** each (258 Domain, 100 Providers, 31 FileSystem) with warnings as errors. The checks covered 1,085 English keys, the same 28 image references in 12 manifests and 135 Swift files. Offline comparisons matched all 9,216 subtitle ownership cases and 144 mixed-case VobSub exchange checks. App logic probes exercised the actual search draft, review links and flat route worker. Linux used the two original routing error strings without the Apple localization initializer.
+
+Five warm Release runs of `DomainPerformanceTests` on the same Debian x86_64 host measured a median **1.876 s before and 0.184 s after** for the parsing stage alone. Each run parsed 5,000 synthetic video names from 10,000 files. The reference was the part-aware parser immediately before compiling fixed patterns once. All 4,626 comparison inputs returned byte-identical fields and movie labels. These timings exclude folder enumeration, planning and UI rendering.
+
+The Apple silicon syntax check passed. `./scripts/build.sh -configuration Release -jobs 1` exited 127 because `xcodebuild` is absent. The [native checklist](CLOUD_HANDOFF.md#user-entry-points) includes the existing poster fixture in both views and the occupied-subtitle correction path. Native rendering, VoiceOver, Keychain, APFS, provider behavior and performance remain open.
+
+## Movie search and repository entry points · 27 December 2026
+
+On the same signed parent, **Fill** copies an eligible movie ID into a local search draft. Title edits survive method changes. Empty searches and validation failures can be reviewed. A failed confirmation stays with the active selection. The [README](../README.md) uses existing brand images and an illustrated workflow. Offline GitHub Flavored Markdown checks resolved 40 distinct targets including four anchors and checked narrow, wide, light and dark image rules. Live GitHub rendering remains unverified.
+
+Both clean `./scripts/check_portable.sh debug` and `./scripts/check_portable.sh release` runs passed **372 tests** each (243 Domain, 98 Providers, 31 portable FileSystem), 1,085 English keys and the original 28 image references in 12 manifests. All 135 Swift sources parsed with an Apple silicon target. A separate offline harness passed 55 assertions on the actual draft, bulk query, outcome and row accessor code extracted from the app.
+
+The Release entry point again exited 127 because the cloud host lacks `xcodebuild`. The [Mac checklist](CLOUD_HANDOFF.md#user-entry-points) includes a credential-free test of the filename control. Native type checking, UI execution, image decoding, live services, Keychain and APFS remain open.
+
+## Filename and catalog safety · 27 December 2026
+
+The branch `work/reelfinch-match-qa` starts at the signed review head `e3a811161d9ae18ec6632e29ff273a15432add06`. Regression fixtures first reproduced truncated episode lists, lost split parts, invalid folder reuse, contradictory season records and retries blocked by cached responses. The corrected tests include flat folders with subtitles, alternate episode notation and a stale earlier page.
+
+On Debian 13 x86_64 with Swift 6.4.4, `./scripts/check_portable.sh debug` and `./scripts/check_portable.sh release` each passed **367 tests** (241 Domain, 95 Providers, 31 portable FileSystem) with warnings as errors. The first clean Debug attempt exited 139 in SwiftPM’s Linux libdispatch before compiling the package. The same command with a fresh scratch directory passed. The project, scheme, 1,079 English strings, 28 image references and syntax of 135 Swift files passed the script checks. The repository skill manifest matched all 186 vendored files and the authored entry points.
+
+`./scripts/build.sh -configuration Release -jobs 1` exited 127 at line 4 because `xcodebuild` is unavailable. No Mac app, live provider, login, image download or filesystem mutation was tested. The owner signing handoff records the exact replayed tree and patch digest.
 
 ## Catalog and artwork review · 26 December 2026
 

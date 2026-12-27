@@ -6,6 +6,8 @@ enum PlannedDirectories {
     /// Checks the complete missing-prefix graph and its existing anchors. It never adopts an occupant.
     static func check(access: OperationAccess, plan: RenamePlan) throws -> [PlannedDirectory] {
         let directories = (plan.plannedDirectories ?? []).sorted(by: directoryCreationOrder)
+        // Skip indexing when there are no creations. Missing destinations still need the final check below.
+        lazy var usage = PlannedDirectoryUsage(entries: plan.entries)
         var byAddress: [String: PlannedDirectory] = [:]
         var physical: Set<String> = []
         for directory in directories {
@@ -16,10 +18,7 @@ enum PlannedDirectories {
                   Array(directory.components.prefix(directory.ancestorComponents.count)) == directory.ancestorComponents,
                   byAddress[directory.id] == nil,
                   physical.insert(plannedDirectoryKey(directory, caseSensitive: root.caseSensitive)).inserted,
-                  plan.entries.contains(where: { entry in
-                      entry.destinationRootID == directory.rootID && entry.destinationParentIdentity == nil &&
-                      Array(entry.destinationParentComponents.prefix(directory.components.count)) == directory.components
-                  }) else {
+                  usage.contains(directory) else {
                 throw FileSystemError.failure("The reviewed folder creation paths are invalid, repeated, or unrelated to a selected file.")
             }
             let anchor = try root.parent(directory.ancestorComponents, expected: directory.ancestorIdentity)
