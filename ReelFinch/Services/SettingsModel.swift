@@ -17,7 +17,21 @@ enum SettingsDestination: Hashable {
 @MainActor @Observable
 final class SettingsModel {
     var settingsDestination: SettingsDestination = .general
-    var providerID: ProviderID { didSet { preferences.set(providerID.rawValue, forKey: "provider"); invalidateConnectionTest(); changed() } }
+    var providerID: ProviderID {
+        didSet {
+            preferences.set(providerID.rawValue, forKey: "provider")
+            if providerID != oldValue { onPosterReset?() }
+            invalidateConnectionTest()
+            changed()
+        }
+    }
+    var showCatalogPosters: Bool {
+        didSet {
+            preferences.set(showCatalogPosters, forKey: "showCatalogPosters")
+            if !showCatalogPosters { onPosterReset?() }
+            else if !oldValue { onPosterEnabled?() }
+        }
+    }
     var musicProviderID: ProviderID { didSet { preferences.set(musicProviderID.rawValue, forKey: "musicProvider"); invalidateConnectionTest(); changed() } }
     var musicBrainzContact: String { didSet { musicBrainzContactChanged() } }
     var namingProfile: NamingProfile { didSet { applyNamingProfile() } }
@@ -42,6 +56,8 @@ final class SettingsModel {
     var errorMessage: String?
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored var onCredentialsWillChange: (() -> Void)?
+    @ObservationIgnored var onPosterReset: (() -> Void)?
+    @ObservationIgnored var onPosterEnabled: (() -> Void)?
     @ObservationIgnored private let preferences: UserDefaults
     @ObservationIgnored private let credentials: CredentialStore
     @ObservationIgnored private var tmdb: TMDbProvider?
@@ -58,6 +74,7 @@ final class SettingsModel {
     init(preferences: UserDefaults = .standard, credentials: CredentialStore = CredentialStore()) {
         self.preferences = preferences
         self.credentials = credentials
+        showCatalogPosters = preferences.bool(forKey: "showCatalogPosters")
         let storedVideoProvider = ProviderID(rawValue: preferences.string(forKey: "provider") ?? "") ?? .tmdb
         providerID = [.tmdb, .tvdb, .jikan].contains(storedVideoProvider) ? storedVideoProvider : .tmdb
         let storedMusicProvider = ProviderID(rawValue: preferences.string(forKey: "musicProvider") ?? "") ?? .iTunes
@@ -144,14 +161,22 @@ final class SettingsModel {
 
     func effectiveProvider(for kind: MediaKind) -> ProviderID { kind == .music ? musicProviderID : providerID }
 
+    var hasMusicBrainzContact: Bool { MusicBrainzProvider.isValidContact(musicBrainzContact) }
+
+    func languageMessage(for providerID: ProviderID) -> String? {
+        guard !CatalogSearchRequest.acceptsLanguage(language, for: providerID) else { return nil }
+        return String(localized: "Enter a valid catalog language for \(providerID.displayName) in Settings, such as en or en-US.")
+    }
+
     func providerSetupMessage(for providerID: ProviderID) -> String? {
-        switch providerID {
+        if let warning = languageMessage(for: providerID) { return warning }
+        return switch providerID {
         case .tmdb:
             hasTMDbCredential ? nil : String(localized: "Add a TMDb API Read Access Token in Settings → Providers, or enter metadata manually.")
         case .tvdb:
             hasTVDBCredential ? nil : String(localized: "Add a TheTVDB API key in Settings → Providers, or enter metadata manually.")
         case .musicBrainz:
-            MusicBrainzProvider.isValidContact(musicBrainzContact) ? nil : String(localized: "Add a valid contact email or HTTPS website in Settings → Providers to search MusicBrainz. Manual metadata works offline.")
+            hasMusicBrainzContact ? nil : String(localized: "Add a valid contact email or HTTPS website in Settings → Providers to search MusicBrainz. Manual metadata works offline.")
         case .iTunes, .jikan:
             nil
         }
@@ -172,6 +197,7 @@ final class SettingsModel {
             if let tmdb { return tmdb }
             guard let token = try await credentials.read("tmdb.token") else { throw AppModelError.message("Set up TMDb in Settings to search its catalog.") }
             guard revision == credentialRevision else { throw CancellationError() }
+            if let tmdb { return tmdb }
             let provider = TMDbProvider(token: token)
             tmdb = provider
             return provider
@@ -180,6 +206,7 @@ final class SettingsModel {
             guard let apiKey = try await credentials.read("tvdb.apikey") else { throw AppModelError.message("Set up TheTVDB in Settings to search its catalog.") }
             let pin = try await credentials.read("tvdb.pin")
             guard revision == credentialRevision else { throw CancellationError() }
+            if let tvdb { return tvdb }
             let provider = TVDBProvider(apiKey: apiKey, pin: pin, tokenStore: KeychainProviderTokenStore(store: credentials))
             tvdb = provider
             return provider
@@ -213,11 +240,13 @@ final class SettingsModel {
         changeCredentials {
             let value = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty else { throw CredentialError.empty }
+            // A partial Keychain update must never pair the new key with
+            // a previous session, even if no provider has been created yet.
+            try await self.credentials.remove("tvdb.session")
+            try await self.credentials.remove("tvdb.pin")
             try await self.credentials.write(value, account: "tvdb.apikey")
             let pin = pin.trimmingCharacters(in: .whitespacesAndNewlines)
-            if pin.isEmpty { try await self.credentials.remove("tvdb.pin") }
-            else { try await self.credentials.write(pin, account: "tvdb.pin") }
-            try await self.credentials.remove("tvdb.session")
+            if !pin.isEmpty { try await self.credentials.write(pin, account: "tvdb.pin") }
         }
     }
 
@@ -227,14 +256,15 @@ final class SettingsModel {
 
     func removeTVDBCredential() {
         changeCredentials {
+            try await self.credentials.remove("tvdb.session")
             try await self.credentials.remove("tvdb.apikey")
             try await self.credentials.remove("tvdb.pin")
-            try await self.credentials.remove("tvdb.session")
         }
     }
 
     func clearMetadataCache() {
         guard !isLocked else { return }
+        onPosterReset?()
         Task {
             await tmdb?.clearCache()
             await tvdb?.clearCache()
@@ -247,6 +277,7 @@ final class SettingsModel {
 
     func testConnection(_ providerID: ProviderID) {
         guard !isLocked, !isSavingCredentials, !isTestingConnection else { return }
+        if let warning = languageMessage(for: providerID) { connectionStatus = warning; return }
         let revision = credentialRevision
         isTestingConnection = true
         connectionStatus = "Testing \(providerID.displayName)…"
@@ -254,16 +285,9 @@ final class SettingsModel {
             defer { isTestingConnection = false; connectionTask = nil }
             do {
                 let provider = try await provider(providerID)
-                let query: MetadataQuery
-                switch providerID {
-                case .musicBrainz, .iTunes:
-                    query = MetadataQuery(title: "Clair de lune", kind: .music, language: language, artist: "Claude Debussy")
-                case .jikan:
-                    query = MetadataQuery(title: "Spirited Away", kind: .movie, year: 2001, language: language)
-                case .tmdb, .tvdb:
-                    query = MetadataQuery(title: "Arrival", kind: .movie, year: 2016, language: language)
-                }
-                _ = try await provider.search(query)
+                try Task.checkCancellation()
+                guard revision == credentialRevision else { return }
+                try await provider.testConnection(language: language)
                 try Task.checkCancellation()
                 guard revision == credentialRevision else { return }
                 connectionStatus = "\(providerID.displayName) connection succeeded."
@@ -364,7 +388,10 @@ final class SettingsModel {
                 try await operation()
                 await loadCredentialPresence()
                 credentialStatus = "Keychain updated."
-            } catch { errorMessage = error.localizedDescription }
+            } catch {
+                errorMessage = error.localizedDescription
+                await loadCredentialPresence()
+            }
         }
     }
 }

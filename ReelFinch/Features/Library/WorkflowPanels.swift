@@ -166,7 +166,7 @@ struct MetadataNamingWorkflowPanel: View {
         guard model.canStartWorkspaceAction else { return }
         let reviewRows = model.candidateReviewRows
         guard reviewRows.count > 1, let row = reviewRows.first,
-              reviewRows.contains(where: { !model.candidateRows(for: $0.id).isEmpty }) else { return }
+              reviewRows.contains(where: { model.hasCandidateResults(for: $0.id) }) else { return }
         candidateRow = row
     }
 
@@ -267,7 +267,7 @@ private struct WorkspaceCatalogSheet: View {
         guard model.canInteractWithCatalogs else { return }
         let reviewRows = model.candidateReviewRows
         guard reviewRows.count > 1,
-              reviewRows.contains(where: { !model.candidateRows(for: $0.id).isEmpty }) else { return }
+              reviewRows.contains(where: { model.hasCandidateResults(for: $0.id) }) else { return }
         pendingIntent = .review
         dismiss()
     }
@@ -438,7 +438,7 @@ private struct WorkspaceSearchButton: View {
             if reviewRows.count > 1 {
                 Button("Review Matches…", action: review)
                     .disabled(!presentation.canInteract(with: model) ||
-                              !reviewRows.contains(where: { !model.candidateRows(for: $0.id).isEmpty }))
+                              !reviewRows.contains(where: { model.hasCandidateResults(for: $0.id) }))
                     .help("Review each selected file’s exact catalog match, or included files when nothing is selected. Files hidden by filters are included; navigating does not confirm metadata.")
                     .accessibilityIdentifier(presentation.identifier(for: .review))
             }

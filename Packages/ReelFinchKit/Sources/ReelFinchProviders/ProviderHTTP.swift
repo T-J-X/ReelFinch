@@ -86,6 +86,7 @@ public struct URLSessionProviderTransport: ProviderHTTPTransport {
     public init() {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
+        configuration.urlCredentialStorage = nil
         configuration.httpCookieStorage = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 20
@@ -180,6 +181,44 @@ struct ProviderPayload: Sendable {
     let data: Data
     let fetchedAt: Date
     let isStale: Bool
+    fileprivate let responseID = UUID()
+
+    /// A successful HTTP status does not prove that a catalog returned the
+    /// requested record. Let an explicit retry replace this exact response.
+    func validated<Value: Sendable>(by client: ProviderClient,
+                                    _ read: @Sendable () throws -> Value) async throws -> Value {
+        do { return try read() }
+        catch ProviderError.malformedResponse {
+            await client.discard(self)
+            throw ProviderError.malformedResponse
+        }
+    }
+}
+
+/// A connection test must reach the selected transport. Scope this to a
+/// single task so a concurrent library search can still use its own cache.
+private enum ConnectionProbe {
+    @TaskLocal static var active = false
+}
+
+public extension MetadataProvider {
+    func testConnection(language: String) async throws {
+        let query: MetadataQuery
+        switch identity {
+        case .musicBrainz, .iTunes:
+            query = MetadataQuery(title: "Clair de lune", kind: .music, language: language, artist: "Claude Debussy")
+        case .jikan:
+            query = MetadataQuery(title: "Spirited Away", kind: .movie, year: 2001, language: language)
+        case .tmdb, .tvdb:
+            query = MetadataQuery(title: "Arrival", kind: .movie, year: 2016, language: language)
+        }
+        try query.validate()
+        try await ConnectionProbe.$active.withValue(true) {
+            try Task.checkCancellation()
+            _ = try await search(query)
+            try Task.checkCancellation()
+        }
+    }
 }
 
 /// Owns the request queue, bounded cache, and consumer-aware coalescing for one provider instance.
@@ -194,6 +233,7 @@ actor ProviderClient {
     private let clock: ProviderClock
     let policy: ProviderPolicy
     private var entries: [String: Entry] = [:]
+    private var cacheGeneration = UUID()
     private var flights: [String: Flight] = [:]
     private var queue: [(UUID, CheckedContinuation<Void, any Error>)] = []
     private var active = 0
@@ -208,7 +248,9 @@ actor ProviderClient {
         guard !invalidated else { throw ProviderError.invalidated }
         try validateProviderURL(request.url)
         // This cache is per provider and schema 1. Authentication is deliberately excluded.
-        let key = "schema1|" + request.method + "|" + request.url.absoluteString
+        let generation = cacheGeneration
+        let fresh = request.method == "GET" && ConnectionProbe.active
+        let key = (fresh ? UUID() : generation).uuidString + "|" + request.method + "|" + request.url.absoluteString
         if request.method == "GET", let entry = entries[key], entry.expires > clock.now() { return entry.payload }
         let consumer = UUID()
         return try await withTaskCancellationHandler {
@@ -218,7 +260,11 @@ actor ProviderClient {
                 } else {
                     let flightID = UUID()
                     let task = Task {
-                        do { self.finish(key, id: flightID, result: .success(try await self.perform(request)), ttl: ttl) }
+                        do {
+                            let payload = try await self.perform(request)
+                            self.finish(key, id: flightID, result: .success(payload),
+                                        ttl: fresh || generation != cacheGeneration ? 0 : ttl)
+                        }
                         catch { self.finish(key, id: flightID, result: .failure(error), ttl: ttl) }
                     }
                     flights[key] = Flight(id: flightID, task: task, consumers: [consumer: continuation])
@@ -227,7 +273,18 @@ actor ProviderClient {
         } onCancel: { Task { await self.cancelConsumer(consumer, key: key) } }
     }
 
-    func clearCache() { entries.removeAll() }
+    func discard(_ payload: ProviderPayload) {
+        // Match this response, never a later refill for the same URL.
+        guard let key = entries.first(where: { $0.value.payload.responseID == payload.responseID })?.key else { return }
+        entries.removeValue(forKey: key)
+    }
+
+    func clearCache() {
+        // Already waiting clients may finish. Their responses cannot refill
+        // the cache or be joined by a request made after Clear.
+        cacheGeneration = UUID()
+        entries.removeAll()
+    }
 
     func invalidate() {
         invalidated = true; entries.removeAll()

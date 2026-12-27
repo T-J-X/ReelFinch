@@ -185,11 +185,22 @@ private struct CatalogPreferencesSettings: View {
             }
             Picker("Music provider", selection: $model.musicProviderID) {
                 Text("iTunes Search").tag(ProviderID.iTunes)
-                Text(model.providerSetupMessage(for: .musicBrainz) == nil ? "MusicBrainz" : "MusicBrainz — Set Up Contact…").tag(ProviderID.musicBrainz)
+                Text(model.hasMusicBrainzContact ? "MusicBrainz" : "MusicBrainz — Set Up Contact…").tag(ProviderID.musicBrainz)
             }
             .accessibilityIdentifier("musicProvider")
             TextField("Catalog language", text: $model.language, prompt: Text("en-US"))
                 .accessibilityIdentifier("catalogLanguage")
+            if let warning = model.languageMessage(for: model.providerID) {
+                Label(warning, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("catalogLanguageWarning")
+            }
+            Toggle("Show movie and TV posters", isOn: $model.showCatalogPosters)
+                .accessibilityIdentifier("showCatalogPosters")
+            Text("After you search, ReelFinch can load artwork from the selected catalog’s image service. It sends no media, file paths or API keys to that service. Posters stay in memory for this session.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             LabeledContent("Episode numbering") {
                 if model.providerID == .jikan {
                     Text("MyAnimeList entry numbering")
@@ -825,7 +836,7 @@ private struct PrivacySettingsView: View {
                 Text("Rename journals remain on this Mac so you can inspect completed and interrupted operations. Undo checks the files and original names again before making any change.")
                 Button("Clear Metadata Cache", action: model.clearMetadataCache)
                     .accessibilityIdentifier("clearMetadataCache")
-                Text("Clears cached catalog responses. Rename history, recovery records, and reviewed metadata are preserved.")
+                Text("Clears cached catalog responses and online posters. Reviewed metadata, local poster selections and rename history are preserved.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

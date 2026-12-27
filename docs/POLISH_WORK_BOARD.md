@@ -1,5 +1,24 @@
 # ReelFinch production-polish work board
 
+## Catalog matching and review — 26 December 2026
+
+Private `T-J-X/ReelFinch` main was verified at `3e333468d03ca33533112a7616e8025b44613e91`. Only `main` and no open pull requests were found. Work is isolated on local `review/reelfinch-catalog-workflows`. The owner retains signing and publishing control. Use synthetic data in the cloud only. The coordinator owns the build lock, shared app model, settings, localization and review evidence.
+
+| Packet | Owner and exclusive paths | Acceptance |
+| --- | --- | --- |
+| Catalog record lookup | `/root/catalog` owns TMDbProvider.swift, TVDBProvider.swift and new DirectVideoLookupTests.swift | Explicit movie and series IDs produce unconfirmed candidates with exact provider identity. Fixture tests cover invalid and mismatched IDs. |
+| Inspector review | `/root/inspector` owns LibraryInspector.swift | Native inspection of selected metadata, stable provider identity and readable values at narrow widths. Preserve review and editing actions. |
+| Independent quality review | `/root/quality` reads catalog, settings and app flows | Identify reproducible gaps in selection, privacy and stale-result handling. Read-only. |
+| Poster transfer | `/root/quality` owns PosterLoader.swift, PosterLoaderTests.swift and ConnectionProbeTests.swift | Isolated memory cache, cancellation and explicit fresh connection checks with offline tests. |
+| Poster decoding | `/root/inspector` owns PosterDecoder.swift | ImageIO downsampling and bounded, read-only access for explicitly selected local artwork. |
+| Match integration tests | `/root/catalog` owns CatalogSearchWorkflowTests.swift | Test ID selection, unconfirmed metadata, wrong records and naming through production methods. |
+| Provider and UI review | `/root/inspector` checked the provider boundary, added CatalogBoundaryTests.swift and reviewed the sheet integration | Reject embedded paths before login, verify aired episode limits and reject contradictory pagination. |
+| Artwork lifecycle and app tests | `/root/quality` added ReviewedPosterTests.swift and scoped ReelFinchUITests.swift changes | Check record and file evidence, stale search controls and offline local image selection. |
+| Cache and native image review | `/root/catalog` reviewed image work, added failed-decode eviction to returned loader files and added PosterDecoderTests.swift | Preserve unrelated cache entries and use only the existing app icon in native decoder tests. |
+| Integration | `/root` owns all returned and remaining paths | Connect native controls to validated requests, separate search errors from rename preflight and group exact queries. Review and retest every handback. |
+
+All work packets have returned. The coordinator integrated the changes in this one worktree. Independent checks found the sheet lock, fast-completion race, expired artwork references, cache retry and episode-limit issues. The [catalog and artwork review](CATALOG_ARTWORK.md) lists the Mac gates. No signing, push, provider login, user media access or release was performed in the cloud.
+
 ## Cloud recovery and rename reliability — 26 December 2026
 
 All bounded work packets have returned to the coordinator. Integration is on the isolated branch `cloud/reliable-rename-organize` above local snapshot `30e8e66`. The supplied Drive Git directory had no commits or remotes. The coordinator owns the consolidated diff, portable verification and [Mac acceptance handoff](CLOUD_HANDOFF.md). No desktop, deployment, real media, live providers or global settings were used.

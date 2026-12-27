@@ -1,6 +1,16 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "%@ ID": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ ID"
+          }
+        }
+      }
+    },
     "%@ · %@": {
       "localizations": {
         "en": {
@@ -413,12 +423,32 @@
         }
       }
     },
+    "After you search, ReelFinch can load artwork from the selected catalog’s image service. It sends no media, file paths or API keys to that service. Posters stay in memory for this session.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After you search, ReelFinch can load artwork from the selected catalog’s image service. It sends no media, file paths or API keys to that service. Posters stay in memory for this session."
+          }
+        }
+      }
+    },
     "Aired": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Aired"
+          }
+        }
+      }
+    },
+    "Aired Season": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aired Season"
           }
         }
       }
@@ -783,6 +813,16 @@
         }
       }
     },
+    "Artwork": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Artwork"
+          }
+        }
+      }
+    },
     "Associated Files": {
       "localizations": {
         "en": {
@@ -993,6 +1033,16 @@
         }
       }
     },
+    "Catalog ID": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Catalog ID"
+          }
+        }
+      }
+    },
     "Catalog Numbering": {
       "localizations": {
         "en": {
@@ -1103,6 +1153,16 @@
         }
       }
     },
+    "Change Local Poster…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Local Poster…"
+          }
+        }
+      }
+    },
     "Change this option, then rescan the source": {
       "localizations": {
         "en": {
@@ -1159,6 +1219,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Check the catalog message before retrying. Only %@ will be searched; your reviewed metadata is preserved."
+          }
+        }
+      }
+    },
+    "Check the search fields and language. Use a title without a path or web address.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the search fields and language. Use a title without a path or web address."
+          }
+        }
+      }
+    },
+    "Check these numbers against the catalog’s aired order. Season 0 is for specials.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check these numbers against the catalog’s aired order. Season 0 is for specials."
           }
         }
       }
@@ -1293,6 +1373,26 @@
         }
       }
     },
+    "Choose Local Poster": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Local Poster"
+          }
+        }
+      }
+    },
+    "Choose Local Poster…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Local Poster…"
+          }
+        }
+      }
+    },
     "Choose Match…": {
       "localizations": {
         "en": {
@@ -1403,6 +1503,16 @@
         }
       }
     },
+    "Choose a downloaded image up to 16 MiB on a local drive.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a downloaded image up to 16 MiB on a local drive."
+          }
+        }
+      }
+    },
     "Choose a folder": {
       "localizations": {
         "en": {
@@ -1473,6 +1583,16 @@
         }
       }
     },
+    "Choose a poster up to 8,192 pixels per side and 32 megapixels in total.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a poster up to 8,192 pixels per side and 32 megapixels in total."
+          }
+        }
+      }
+    },
     "Choose a recording or album track, then review its artist, release, and track number. Catalog metadata is used for filename proposals; audio tags are unchanged.": {
       "localizations": {
         "en": {
@@ -1489,6 +1609,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Choose a row in the review to correct its own numbering and titles."
+          }
+        }
+      }
+    },
+    "Choose aired order in Settings before using a series match.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose aired order in Settings before using a series match."
           }
         }
       }
@@ -1529,6 +1659,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Choose an existing folder. Ambiguous matches need your selection."
+          }
+        }
+      }
+    },
+    "Choose an existing image for this file in the current workspace. No files are copied or renamed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose an existing image for this file in the current workspace. No files are copied or renamed."
           }
         }
       }
@@ -1803,6 +1943,16 @@
         }
       }
     },
+    "Clears cached catalog responses and online posters. Reviewed metadata, local poster selections and rename history are preserved.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clears cached catalog responses and online posters. Reviewed metadata, local poster selections and rename history are preserved."
+          }
+        }
+      }
+    },
     "Clears cached catalog responses. Rename history, recovery records, and reviewed metadata are preserved.": {
       "localizations": {
         "en": {
@@ -1839,6 +1989,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Close match review; unresolved files keep their current metadata"
+          }
+        }
+      }
+    },
+    "Close poster preview": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close poster preview"
           }
         }
       }
@@ -2119,6 +2279,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Correct This File"
+          }
+        }
+      }
+    },
+    "Could not confirm this match. Check the details and try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not confirm this match. Check the details and try again."
           }
         }
       }
@@ -2613,6 +2783,26 @@
         }
       }
     },
+    "Enter a season from 0 to 9,999 and up to 100 distinct episodes from 1 to 9,999.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a season from 0 to 9,999 and up to 100 distinct episodes from 1 to 9,999."
+          }
+        }
+      }
+    },
+    "Enter a valid catalog language for %@ in Settings, such as en or en-US.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a valid catalog language for %@ in Settings, such as en or en-US."
+          }
+        }
+      }
+    },
     "Enter a valid email or public HTTPS website, without spaces.": {
       "localizations": {
         "en": {
@@ -2669,6 +2859,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Enter metadata manually without a catalog or internet connection"
+          }
+        }
+      }
+    },
+    "Enter only the numeric catalog ID for the selected media type.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter only the numeric catalog ID for the selected media type."
+          }
+        }
+      }
+    },
+    "Enter the IMDb title ID starting with tt. Leave out the web address.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the IMDb title ID starting with tt. Leave out the web address."
           }
         }
       }
@@ -3503,6 +3713,26 @@
         }
       }
     },
+    "IMDb ID": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IMDb ID"
+          }
+        }
+      }
+    },
+    "IMDb Title ID": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IMDb Title ID"
+          }
+        }
+      }
+    },
     "If Disc or Total Discs is greater than 1, {discPrefix} adds the unpadded disc number. A known multi-disc release needs its actual disc number; unknown disc details are never guessed.": {
       "localizations": {
         "en": {
@@ -4003,6 +4233,16 @@
         }
       }
     },
+    "Leave an optional field blank to remove that search constraint.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave an optional field blank to remove that search constraint."
+          }
+        }
+      }
+    },
     "Leave edition or part empty to remove it. A part is a segment of one movie, such as part 1 of 2.": {
       "localizations": {
         "en": {
@@ -4143,12 +4383,32 @@
         }
       }
     },
+    "Load artwork from %@ for catalog matches. Posters stay in memory.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Load artwork from %@ for catalog matches. Posters stay in memory."
+          }
+        }
+      }
+    },
     "Load media files to search a catalog, or enter metadata manually.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Load media files to search a catalog, or enter metadata manually."
+          }
+        }
+      }
+    },
+    "Local artwork": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local artwork"
           }
         }
       }
@@ -4319,6 +4579,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Media Kind"
+          }
+        }
+      }
+    },
+    "Media Type": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Media Type"
           }
         }
       }
@@ -5203,6 +5473,16 @@
         }
       }
     },
+    "No catalog titles found. Edit the search or enter metadata manually.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No catalog titles found. Edit the search or enter metadata manually."
+          }
+        }
+      }
+    },
     "No checked folders match this search. Clear the search to see them all; your current choices are kept.": {
       "localizations": {
         "en": {
@@ -5249,6 +5529,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "No further filename or location changes are proposed. Confirm Reconciliation records the checked recovery result. Any previously created folders remain in place."
+          }
+        }
+      }
+    },
+    "No matches to review. Check the search details or enter metadata manually.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matches to review. Check the search details or enter metadata manually."
           }
         }
       }
@@ -5373,6 +5663,16 @@
         }
       }
     },
+    "Numeric Catalog ID": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Numeric Catalog ID"
+          }
+        }
+      }
+    },
     "OK": {
       "localizations": {
         "en": {
@@ -5493,6 +5793,16 @@
         }
       }
     },
+    "Only this catalog receives the title, optional year and language. Your naming profile still controls the filename.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only this catalog receives the title, optional year and language. Your naming profile still controls the filename."
+          }
+        }
+      }
+    },
     "Only this file changes here. Shared Set/Clear is applied afterward; choose Keep for a field you want to correct individually.": {
       "localizations": {
         "en": {
@@ -5529,6 +5839,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Open Providers in Settings; manual metadata works without catalog setup"
+          }
+        }
+      }
+    },
+    "Open a larger poster preview": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a larger poster preview"
           }
         }
       }
@@ -5863,6 +6183,36 @@
         }
       }
     },
+    "Poster image": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poster image"
+          }
+        }
+      }
+    },
+    "Poster preview for %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poster preview for %@"
+          }
+        }
+      }
+    },
+    "Poster unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poster unavailable"
+          }
+        }
+      }
+    },
     "Preferred provider": {
       "localizations": {
         "en": {
@@ -5923,6 +6273,16 @@
         }
       }
     },
+    "Preview": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview"
+          }
+        }
+      }
+    },
     "Preview Format": {
       "localizations": {
         "en": {
@@ -5959,6 +6319,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Preview Unavailable"
+          }
+        }
+      }
+    },
+    "Preview poster for %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview poster for %@"
           }
         }
       }
@@ -6353,6 +6723,16 @@
         }
       }
     },
+    "ReelFinch couldn’t read this poster. Use a single-frame JPEG, PNG or WebP image.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ReelFinch couldn’t read this poster. Use a single-frame JPEG, PNG or WebP image."
+          }
+        }
+      }
+    },
     "ReelFinch recognizes existing Movies/Films, TV/Series/TV Shows and Music folders. Ambiguous matches need your selection.": {
       "localizations": {
         "en": {
@@ -6449,6 +6829,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Remove Credential"
+          }
+        }
+      }
+    },
+    "Remove Local Poster": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Local Poster"
           }
         }
       }
@@ -7033,6 +7423,16 @@
         }
       }
     },
+    "Review Local Poster": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review Local Poster"
+          }
+        }
+      }
+    },
     "Review Matches…": {
       "localizations": {
         "en": {
@@ -7493,6 +7893,16 @@
         }
       }
     },
+    "Search By": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search By"
+          }
+        }
+      }
+    },
     "Search Cancelled": {
       "localizations": {
         "en": {
@@ -7579,6 +7989,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Search catalog: %@"
+          }
+        }
+      }
+    },
+    "Search finished. Choose a catalog match in the inspector.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search finished. Choose a catalog match in the inspector."
           }
         }
       }
@@ -7729,6 +8149,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Searches %lld selected files. Selection does not change which files are included for renaming."
+          }
+        }
+      }
+    },
+    "Searching %@ · %lld of %lld…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Searching %@ · %lld of %lld…"
           }
         }
       }
@@ -8003,6 +8433,16 @@
         }
       }
     },
+    "Selected artwork": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected artwork"
+          }
+        }
+      }
+    },
     "Selected destination for %@": {
       "localizations": {
         "en": {
@@ -8039,6 +8479,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Selection lets you inspect files. Inclusion determines which files enter the review."
+          }
+        }
+      }
+    },
+    "Separate numbers with commas": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Separate numbers with commas"
           }
         }
       }
@@ -8263,12 +8713,32 @@
         }
       }
     },
+    "Show movie and TV posters": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show movie and TV posters"
+          }
+        }
+      }
+    },
     "Show or hide file details": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Show or hide file details"
+          }
+        }
+      }
+    },
+    "Show posters": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show posters"
           }
         }
       }
@@ -8609,6 +9079,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "TV Numbers Only"
+          }
+        }
+      }
+    },
+    "TV Series": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TV Series"
           }
         }
       }
@@ -9183,6 +9663,16 @@
         }
       }
     },
+    "TheTVDB ID": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TheTVDB ID"
+          }
+        }
+      }
+    },
     "TheTVDB — Set Up…": {
       "localizations": {
         "en": {
@@ -9303,12 +9793,32 @@
         }
       }
     },
+    "This image stays in memory for this workspace. It won’t change your metadata or be written to your media folder.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This image stays in memory for this workspace. It won’t change your metadata or be written to your media folder."
+          }
+        }
+      }
+    },
     "This is a different folder. Choose the original folder recorded in History.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "This is a different folder. Choose the original folder recorded in History."
+          }
+        }
+      }
+    },
+    "This lookup uses the ID and media type. Your filename and inferred title stay on this Mac.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This lookup uses the ID and media type. Your filename and inferred title stay on this Mac."
           }
         }
       }
@@ -9523,6 +10033,16 @@
         }
       }
     },
+    "Try Again": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try Again"
+          }
+        }
+      }
+    },
     "Try a different search or workspace filter. Your included files are still included in the review.": {
       "localizations": {
         "en": {
@@ -9729,6 +10249,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Use Movie Preset"
+          }
+        }
+      }
+    },
+    "Use Poster": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Poster"
           }
         }
       }
@@ -10039,6 +10569,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "You can also cancel this sheet and use Edit Metadata… to continue offline."
+          }
+        }
+      }
+    },
+    "You can keep up to 16 local posters in this workspace. Remove a local poster before adding another.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can keep up to 16 local posters in this workspace. Remove a local poster before adding another."
           }
         }
       }

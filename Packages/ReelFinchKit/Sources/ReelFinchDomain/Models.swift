@@ -145,6 +145,12 @@ public struct AnimeEpisodeFacts: Sendable, Codable, Hashable {
 
 /// Candidate metadata remains a suggestion until the user selects it.
 public struct MetadataCandidate: Sendable, Codable, Hashable, Identifiable {
+    // Preserve the existing wire format. Decoding cannot introduce an
+    // arbitrary network resource into an offline session.
+    private enum CodingKeys: String, CodingKey {
+        case identity, title, originalTitle, year, overview, language, retrievedAt, actualTitleLanguage, catalogURL, music
+    }
+    public private(set) var poster: CatalogPoster?
     public let identity: CatalogIdentity
     public let title: String
     public let originalTitle: String?
@@ -158,11 +164,13 @@ public struct MetadataCandidate: Sendable, Codable, Hashable, Identifiable {
     public var id: CatalogIdentity { identity }
     public init(identity: CatalogIdentity, title: String, originalTitle: String? = nil, year: Int? = nil,
                 overview: String? = nil, language: String = "en", retrievedAt: Date = Date(),
-                actualTitleLanguage: String? = nil, catalogURL: URL? = nil, music: MusicMetadata? = nil) {
+                actualTitleLanguage: String? = nil, catalogURL: URL? = nil, music: MusicMetadata? = nil,
+                poster: CatalogPoster? = nil) {
         self.identity = identity; self.title = title; self.originalTitle = originalTitle; self.year = year
         self.overview = overview; self.language = language; self.retrievedAt = retrievedAt
         self.actualTitleLanguage = actualTitleLanguage; self.catalogURL = catalogURL
         self.music = music
+        self.poster = poster?.belongs(to: identity) == true ? poster : nil
     }
 }
 

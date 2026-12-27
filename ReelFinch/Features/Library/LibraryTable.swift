@@ -180,12 +180,21 @@ private struct LibraryRowsTable: View {
             }
             .width(52)
             TableColumn("Current Name", value: \.currentName) { row in
-                Label(row.currentName, systemImage: row.mediaSymbol)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .help(row.currentName)
-                    .accessibilityLabel(row.currentName)
-                    .accessibilityValue(row.kindLabel)
+                Label {
+                    Text(row.currentName)
+                } icon: {
+                    if let source = model.artwork.source(for: row, activeCatalog: model.settings.providerID) {
+                        PosterTile(store: model.artwork, source: source, width: 18)
+                            .accessibilityHidden(true)
+                    } else {
+                        Image(systemName: row.mediaSymbol)
+                    }
+                }
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(row.currentName)
+                .accessibilityLabel(row.currentName)
+                .accessibilityValue(row.kindLabel)
             }
             .width(min: 160, ideal: 250)
             TableColumn("New Name") { row in

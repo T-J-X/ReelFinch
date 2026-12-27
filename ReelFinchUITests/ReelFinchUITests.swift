@@ -2,14 +2,15 @@ import XCTest
 
 @MainActor
 final class ReelFinchUITests: XCTestCase {
-    private func launch(session: String = UUID().uuidString, fixture: Bool = false) -> XCUIApplication {
+    private func launch(session: String = UUID().uuidString, fixture: Bool = false,
+                        argumentDefaults: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         rejectUnexpectedUIInterruptions()
         let app = XCUIApplication()
         addTeardownBlock { @MainActor in
             if app.state != .notRunning { app.terminate() }
         }
-        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "--ui-testing", "--ui-test-session", session]
+        app.launchArguments = ["-ApplePersistenceIgnoreState", "YES", "--ui-testing", "--ui-test-session", session] + argumentDefaults
         if fixture { app.launchArguments.append("--ui-fixture") }
         app.launch()
         XCTAssertTrue(app.buttons["chooseFolder"].waitForExistence(timeout: 10))
@@ -135,6 +136,221 @@ final class ReelFinchUITests: XCTestCase {
         selectFile(retained, in: active, app: app)
         try source.assertContents()
         try active.assertContents()
+    }
+
+    func testChooseMatchCatalogIDsAndAiredDraftsLeaveReviewedMovieUntouched() throws {
+        var source = try ImportFixture()
+        defer { source.remove() }
+        try source.add([movie, subtitle])
+        let app = launch(session: source.session)
+        defer { app.terminate() }
+        loadFolder(source, in: app)
+        assertInclusion([movie: true], in: app)
+        editMovie(in: source, usingShortcut: true, app: app)
+        openMatch(for: movie, in: app)
+
+        let title = app.textFields["candidateSearch"]
+        let year = app.textFields["candidateYearSearch"]
+        let search = app.buttons["runCandidateSearch"]
+        let identifier = app.textFields["candidateRecordID"]
+        let guidance = element("candidateIDGuidance", in: app)
+        require(exactText("North Pier"), on: title)
+        require(exactText("2024"), on: year)
+        XCTAssertFalse(app.textFields["candidateSeason"].exists)
+        chooseLookup("TMDb ID", in: app)
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(year.exists)
+        replaceDraft(identifier, with: "42x")
+        XCTAssertTrue(guidance.waitForExistence(timeout: 5))
+        require(NSPredicate(format: "enabled == NO"), on: search)
+        replaceDraft(identifier, with: "42")
+        XCTAssertTrue(guidance.waitForNonExistence(timeout: 5))
+        // The ID is now valid. The isolated session still has no provider token.
+        XCTAssertFalse(search.isEnabled)
+        chooseLookup("IMDb ID", in: app)
+        XCTAssertTrue(guidance.waitForExistence(timeout: 5))
+        replaceDraft(identifier, with: "tt12")
+        XCTAssertTrue(guidance.exists)
+        replaceDraft(identifier, with: "tt0000042")
+        XCTAssertTrue(guidance.waitForNonExistence(timeout: 5))
+
+        chooseVideoKind("TV Series", in: app)
+        XCTAssertTrue(guidance.waitForExistence(timeout: 5), "Changing kind clears the previous movie ID.")
+        chooseLookup("TheTVDB ID", in: app)
+        replaceDraft(identifier, with: "99")
+        XCTAssertTrue(guidance.waitForNonExistence(timeout: 5))
+        let numbering = element("candidateEpisodeGuidance", in: app)
+        replaceDraft(app.textFields["candidateSeason"], with: "0")
+        replaceDraft(app.textFields["candidateEpisodes"], with: "1,1")
+        XCTAssertTrue(numbering.waitForExistence(timeout: 5))
+        replaceDraft(app.textFields["candidateEpisodes"], with: "1,2")
+        XCTAssertTrue(numbering.waitForNonExistence(timeout: 5))
+        require(NSPredicate(format: "enabled == NO"), on: app.buttons["useCandidate"])
+        chooseVideoKind("Movie", in: app)
+        // TheTVDB's external series ID is unavailable for a TMDb movie.
+        require(exactText("North Pier"), on: title)
+        require(exactText("2024"), on: year)
+        XCTAssertFalse(identifier.exists)
+        XCTAssertFalse(app.textFields["candidateEpisodes"].exists)
+        closeMatch(in: app)
+        clickReady(app.buttons["reviewChanges"])
+        try assertFrozenReview(in: source, app: app)
+        clickReady(app.buttons["reviewBack"])
+        assertInclusion([movie: true], in: app)
+        try source.assertContents()
+    }
+
+    func testPosterOptInAndLocalPickerCancellationPreserveReviewedMovie() throws {
+        var source = try ImportFixture()
+        defer { source.remove() }
+        try source.add([movie, subtitle])
+        let app = launch(session: source.session)
+        defer { app.terminate() }
+        loadFolder(source, in: app)
+        assertInclusion([movie: true], in: app)
+        editMovie(in: source, usingShortcut: true, app: app)
+
+        // No search results exist, so changing this preference cannot request artwork.
+        let settingsToggle = element("showCatalogPosters", in: app)
+        clickReady(app.buttons["workspaceProviderSetup"])
+        requireToggle(false, on: settingsToggle)
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(settingsToggle.waitForNonExistence(timeout: 5))
+        openMatch(for: movie, in: app)
+        let matchToggle = element("candidateShowPosters", in: app)
+        requireToggle(false, on: matchToggle)
+        clickReady(matchToggle)
+        requireToggle(true, on: matchToggle)
+        closeMatch(in: app)
+        clickReady(app.buttons["workspaceProviderSetup"])
+        requireToggle(true, on: settingsToggle)
+        clickReady(settingsToggle)
+        requireToggle(false, on: settingsToggle)
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(settingsToggle.waitForNonExistence(timeout: 5))
+
+        selectFile(movie, in: source, app: app)
+        let choose = app.buttons["chooseLocalPoster"]
+        clickReady(choose)
+        let panel = app.windows["open-panel"]
+        require(exactText("Preview"), on: panel.buttons["OKButton"])
+        clickReady(panel.buttons["CancelButton"])
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+        require(NSPredicate(format: "enabled == YES"), on: choose)
+        XCTAssertFalse(app.buttons["useLocalPoster"].exists)
+        XCTAssertFalse(app.buttons["removeLocalPoster"].exists)
+        XCTAssertFalse(element("inspectorPoster", in: app).exists)
+        clickReady(app.buttons["reviewChanges"])
+        try assertFrozenReview(in: source, app: app)
+        clickReady(app.buttons["reviewBack"])
+        try source.assertContents()
+    }
+
+    func testLocalArtworkPreviewAndRemovalKeepTheReviewedPlanAndFiles() throws {
+        var source = try ImportFixture()
+        defer { source.remove() }
+        try source.add([movie, subtitle])
+        // The existing app artwork exercises ImageIO without inventing a
+        // catalog record or introducing any media provider credentials.
+        let artwork = try source.addExistingArtwork()
+        let app = launch(session: source.session)
+        defer { app.terminate() }
+        loadFolder(source, in: app)
+        editMovie(in: source, usingShortcut: true, app: app)
+        selectFile(movie, in: source, app: app)
+        XCTAssertFalse(app.buttons["previewPoster"].exists, "Scanning must never auto-select neighboring artwork.")
+        clickReady(app.buttons["chooseLocalPoster"])
+        enterPath(artwork.path, prompt: "Preview", in: app)
+        confirmPanel("Preview", fixture: source, in: app)
+        let accept = app.buttons["useLocalPoster"]
+        XCTAssertTrue(accept.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["reviewChanges"].isEnabled)
+        clickReady(accept)
+        XCTAssertTrue(accept.waitForNonExistence(timeout: 5))
+        let preview = app.buttons["previewPoster"]
+        require(exactText("Local artwork"), on: preview)
+        clickReady(preview)
+        let rendered = element("renderedPosterPreview", in: app)
+        XCTAssertTrue(rendered.waitForExistence(timeout: 10))
+        XCTAssertGreaterThan(rendered.frame.width, 100)
+        clickReady(app.buttons["closePosterPreview"])
+        XCTAssertTrue(rendered.waitForNonExistence(timeout: 5))
+        clickReady(app.buttons["reviewChanges"])
+        try assertFrozenReview(in: source, app: app)
+        clickReady(app.buttons["reviewBack"])
+        selectFile(movie, in: source, app: app)
+        clickReady(app.buttons["removeLocalPoster"])
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 5))
+        try source.assertContents()
+    }
+
+    func testCredentialFreeMatchReadinessWithoutSubmittingSearch() {
+        // A missing token would mask a sheet that incorrectly disables every lookup.
+        let app = launch(fixture: true, argumentDefaults: ["-provider", "jikan"])
+        defer { app.terminate() }
+        let name = "Arrival.2016.1080p.mkv"
+        let file = element("libraryTable", in: app).staticTexts[name].firstMatch
+        clickReady(file)
+        openMatch(for: name, in: app)
+        let search = app.buttons["runCandidateSearch"]
+        let title = app.textFields["candidateSearch"]
+        XCTAssertTrue(app.staticTexts["Jikan (MyAnimeList)"].firstMatch.waitForExistence(timeout: 5))
+        require(exactText("Arrival"), on: title)
+        require(NSPredicate(format: "enabled == YES"), on: search)
+        replaceDraft(title, with: "../private.mkv")
+        require(NSPredicate(format: "enabled == NO"), on: search)
+        replaceDraft(title, with: "Synthetic Film")
+        require(NSPredicate(format: "enabled == YES"), on: search)
+        require(NSPredicate(format: "enabled == NO"), on: app.buttons["useCandidate"])
+        closeMatch(in: app)
+        XCTAssertTrue(file.exists)
+    }
+
+    private func openMatch(for name: String, in app: XCUIApplication) {
+        // The table's Choose Match command opens the editor without starting a catalog search.
+        let file = element("libraryTable", in: app).staticTexts[name].firstMatch
+        require(NSPredicate(format: "isHittable == YES"), on: file)
+        file.rightClick()
+        clickReady(app.menuItems["Choose Match…"])
+        XCTAssertTrue(app.buttons["runCandidateSearch"].waitForExistence(timeout: 5))
+    }
+
+    private func closeMatch(in app: XCUIApplication) {
+        clickReady(app.buttons["closeCandidateReview"])
+        XCTAssertTrue(app.buttons["runCandidateSearch"].waitForNonExistence(timeout: 5))
+    }
+
+    private func chooseLookup(_ title: String, in app: XCUIApplication) {
+        clickReady(element("candidateSearchBy", in: app))
+        clickReady(app.menuItems[title])
+    }
+
+    private func chooseVideoKind(_ title: String, in app: XCUIApplication) {
+        let picker = element("candidateVideoType", in: app)
+        if picker.waitForExistence(timeout: 3) {
+            let segment = picker.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
+            if segment.exists {
+                if !segment.isHittable { picker.hover() }
+                clickReady(segment)
+                return
+            }
+        }
+        // Some macOS versions expose the individual segments as radio buttons.
+        let direct = app.radioButtons[title].firstMatch
+        if direct.waitForExistence(timeout: 5), !direct.isHittable { direct.hover() }
+        clickReady(direct)
+    }
+
+    private func replaceDraft(_ field: XCUIElement, with value: String) {
+        clickReady(field)
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText(value)
+        require(NSPredicate(format: "value == %@", value), on: field)
+    }
+
+    private func requireToggle(_ enabled: Bool, on toggle: XCUIElement) {
+        let value = enabled ? 1 : 0
+        require(NSPredicate(format: "value == %@ OR value == %@", String(value), NSNumber(value: value)), on: toggle)
     }
 
     private let movie = "Harbor.2021.1080p.mkv"
@@ -415,6 +631,15 @@ private struct ImportFixture {
             try bytes.write(to: url, options: .withoutOverwriting)
             files[name] = try FileEvidence(url)
         }
+    }
+
+    mutating func addExistingArtwork() throws -> URL {
+        let checkout = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let icon = checkout.appending(path: "ReelFinch/Resources/Assets.xcassets/AppIcon.appiconset/icon_512x512@2x.png")
+        let copy = root.appending(path: "Artwork-\(session).png")
+        try FileManager.default.copyItem(at: icon, to: copy)
+        files[copy.lastPathComponent] = try FileEvidence(copy)
+        return copy
     }
 
     func assertContents(renamed: [String: String] = [:]) throws {
