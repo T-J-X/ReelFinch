@@ -180,7 +180,9 @@ func musicBrainzUserAgent(contact: String?) throws -> String {
     let isURL: Bool
     if let url = URL(string: contact), url.scheme == "https", let host = url.host, host.contains("."),
        !host.hasSuffix(".local"), !host.hasSuffix(".localhost"), !host.allSatisfy({ $0.isNumber || $0 == "." }),
-       url.user == nil, url.password == nil, url.port == nil || url.port == 443, url.fragment == nil {
+       url.user == nil, url.password == nil, url.port == nil || url.port == 443,
+       url.query == nil, url.fragment == nil {
+        // Contact details are public. Query strings may carry pasted access tokens.
         isURL = true
     } else { isURL = false }
     let email = contact.split(separator: "@", omittingEmptySubsequences: false)

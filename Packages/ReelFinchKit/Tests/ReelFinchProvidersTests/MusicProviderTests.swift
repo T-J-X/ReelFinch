@@ -269,7 +269,9 @@ struct MusicProviderTests {
     @Test func musicBrainzRequiresValidContactBeforeNetworking() async throws {
         let transport = MusicFixtureTransport { _, _ in throw ProviderError.unavailable }
         let query = MetadataQuery(title: "Moon", kind: .music)
-        for contact in [nil, "", "not a contact", "https://example.com\r\nAuthorization: bad", "http://example.com", "https://127.0.0.1"] as [String?] {
+        for contact in [nil, "", "not a contact", "https://example.com\r\nAuthorization: bad", "http://example.com", "https://127.0.0.1",
+                        "https://example.com/contact?token=FIXTURE-NOT-A-SECRET",
+                        "https://example.com/contact?"] as [String?] {
             let provider = MusicBrainzProvider(userAgentContact: contact, transport: transport)
             await #expect(throws: ProviderError.missingProviderContact) { try await provider.search(query) }
             #expect(!MusicBrainzProvider.isValidContact(contact ?? ""))
