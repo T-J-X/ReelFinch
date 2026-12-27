@@ -22,6 +22,12 @@ def require(condition, message):
         raise SystemExit(message)
 
 
+def verify_receipt_version(info, source_info):
+    expected = f"{source_info['CFBundleShortVersionString']}.{source_info['CFBundleVersion']}"
+    require(info.get('version') == expected,
+            f'Component receipt version must match the source app: expected {expected!r}.')
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -61,6 +67,7 @@ def main():
         require(not list(expanded.rglob('Scripts')), 'Installer scripts are not allowed.')
         info = ET.parse(component / 'PackageInfo').getroot()
         require(info.get('identifier') == 'local.reelfinch.installer.app', 'Incorrect receipt identifier.')
+        verify_receipt_version(info, source_info)
         require(info.get('install-location') == '/Applications', 'Unexpected install location.')
         require(not info.findall('scripts/*') and not info.findall('relocate/*'),
                 'Unexpected scripts or bundle relocation.')
