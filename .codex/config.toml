@@ -1,7 +1,5 @@
 # All ReelFinch chats and delegated agents use the user's selected model.
 # Permissions and tool access remain inherited from the active client.
-model = "gpt-6.1-sol"
-model_reasoning_effort = "ultra"
 service_tier = "fast"
 
 [features]
@@ -11,5 +9,3 @@ fast_mode = true
 [agents]
 enabled = true
 max_concurrent_threads_per_session = 8
-default_subagent_model = "gpt-6.1-sol"
-default_subagent_reasoning_effort = "ultra"

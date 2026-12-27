@@ -20,7 +20,7 @@ public struct ScanRequest: Sendable {
     public static let videoExtensions = SidecarAssociator.videoExtensions
     /// Eligible audio filename extensions; scanning does not decode or modify embedded audio metadata.
     public static let audioExtensions: Set<String> = ["mp3", "flac", "m4a", "aac", "alac", "aiff", "aif", "wav", "ogg", "opus"]
-    public static let sidecarExtensions: Set<String> = ["srt", "ass", "ssa", "vtt", "sub", "idx", "nfo"]
+    public static let sidecarExtensions = SidecarAssociator.sidecarExtensions
     public static let supportedExtensions = videoExtensions.union(audioExtensions).union(sidecarExtensions)
 }
 
@@ -45,7 +45,9 @@ public struct ScanResult: Sendable {
 public struct DestinationDirectory: Sendable, Identifiable {
     public let destination: RenameDestination
     public let occupantNames: [String]
-    private let directoryNames: Set<Data>
+    /// Exact UTF-8 leaf names of directories among the occupants. Never infer
+    /// folder status from the absence or spelling of a filename extension.
+    public let directoryNames: Set<Data>
 
     init(destination: RenameDestination, listing: (leaves: [String], directories: Set<Data>)) {
         self.destination = destination
@@ -69,6 +71,32 @@ public struct DestinationInventory: Sendable {
     public let plannedDirectories: [PlannedDirectory]
     public let applyEligibility: String?
     public let caseSensitive: Bool
+}
+
+/// Categories chosen by the user are existing objects, even when the title
+/// below one still needs to be created. Check each traversed prefix because
+/// the final inventory only returns the requested endpoints.
+struct RequiredDestinationDirectories: Sendable {
+    private var byPath: [[String]: RenameDestination] = [:]
+    private static let changed = FileSystemError.failure("A selected category folder changed. Choose the destination again.")
+
+    init(rootID: UUID, expected: [RenameDestination]) throws {
+        for directory in expected {
+            guard directory.rootID == rootID, let identity = directory.parentIdentity,
+                  !identity.volumeUUID.isEmpty else { throw Self.changed }
+            // Two media kinds may intentionally share one category.
+            try verify(directory.parentComponents, identity: identity)
+            byPath[directory.parentComponents] = directory
+        }
+    }
+
+    func verify(_ components: [String], identity: FileIdentity?) throws {
+        guard !byPath.isEmpty, let selected = byPath[components] else { return }
+        guard let identity, let expected = selected.parentIdentity,
+              expected.matchesObject(identity, allowDeviceChange: true),
+              selected.parentComponents.elementsEqual(components, by: { $0.utf8.elementsEqual($1.utf8) })
+        else { throw Self.changed }
+    }
 }
 
 /// A journaled location relative to a separately granted and identity-verified root.

@@ -32,9 +32,17 @@ public struct CatalogReview: Sendable {
                 part = previous.part
                 if manual || previous.overrides["part"] != nil { overrides["part"] = part.map(String.init) ?? "" }
             }
-        } else if isMovie, previous == nil, parsed.kind == .movie {
+        } else if isMovie, previous == nil, parsed.kind == .movie || parsed.kind == .unknown {
+            // A yearless movie is classified as unknown until the user selects
+            // its record. Retain local split parts without changing provider facts.
             edition = edition ?? parsed.edition
-            part = part ?? parsed.part
+            if part == nil, let hint = parsed.part {
+                // A number after the year is a split even if the sequel ends in that number.
+                let duplicatesTitle = FilenameParser.sequelTitle(resolved.title, part: hint).map { title in
+                    parsed.kind == .unknown || parsed.possibleSequelTitle?.caseInsensitiveCompare(title) == .orderedSame
+                } ?? false
+                if !duplicatesTitle { part = hint }
+            }
         }
         selection = confirmed(edition: edition, part: part, overrides: overrides)
     }

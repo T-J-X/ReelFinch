@@ -3,6 +3,30 @@ import ReelFinchDomain
 
 @Suite("Filename parsing")
 struct FilenameParserTests {
+    @Test func simultaneousScansKeepTheirOwnLeafAndMatchRanges() async {
+        let leaves = [
+            "🌊 North Pier.2020 {tmdb-123}.mkv", "North Pier.2020 {tvdb-456}.mkv",
+            "Cafe\u{301}.S02E01E03E05.2160p.mkv", "夜.第１話.S01E02-E04.m4v",
+            "Port S01E01 S02E04.mkv", "Part 2 (2010) - pt1.mp4",
+            "F1.2024.Round03.Bahrain.Practice.1.WEB-DL.mkv", "03 - Shore - Twilight.flac",
+            "Broken {tmdb-2024].mkv", "S12345E1.mkv", "😶.mkv", ""
+        ]
+        let expected = leaves.map { (FilenameParser.parse($0), FilenameParser.movieLabel(in: $0)) }
+        await withTaskGroup(of: Bool.self) { group in
+            for _ in 0..<8 {
+                for (index, leaf) in leaves.enumerated() {
+                    let (parsed, label) = expected[index]
+                    group.addTask {
+                        let actual = FilenameParser.movieLabel(in: leaf)
+                        return actual?.namespace == label?.namespace && actual?.value == label?.value &&
+                            FilenameParser.parse(leaf) == parsed
+                    }
+                }
+            }
+            for await matched in group { #expect(matched) }
+        }
+    }
+
     @Test(arguments: [
         ("Arrival.2016.1080p.BluRay.mkv", "Arrival", 2016),
         ("Dune (1984).mkv", "Dune", 1984),
@@ -79,6 +103,30 @@ struct FilenameParserTests {
         #expect(parsed.warnings.allSatisfy { !$0.contains("catalog ID") })
     }
 
+    @Test(arguments: [
+        ("Example [Fan Edit] [tvdbid-2001] - S01E02.mkv", "Example [Fan Edit]"),
+        ("Film (Cut) (1984) {tmdb-42}.mkv", "Film (Cut)"),
+        ("(500) Days [2009].mkv", "(500) Days"),
+        ("[Rec] (2007) (imdb-tt0000001).mkv", "[Rec]")
+    ])
+    func balancedTitlePunctuationSurvivesYearAndLabelRemoval(leaf: String, title: String) {
+        #expect(FilenameParser.parse(leaf).title == title)
+    }
+
+    @Test(arguments: ["[tmdbid-2024x]", "{tvdb-S01E02}", "(imdb-tt2024x)", "[tmdbid-2024}",
+                      "{tmdb-2024", "(tvdb-S02E04]", "[imdbid-tt2024", "{TMDB- 2024)"])
+    func malformedCatalogMarkersCannotReplaceRealMovieFacts(marker: String) {
+        let parsed = FilenameParser.parse("Harbor (1984) \(marker).mkv")
+        #expect(parsed.title == "Harbor" && parsed.year == 1984)
+        #expect(parsed.kind == .movie && parsed.episodes.isEmpty)
+    }
+
+    @Test func damagedCatalogLabelDoesNotHideIndependentEpisodeNumbering() {
+        let parsed = FilenameParser.parse("Harbor (1984) [tmdb-2024} S01E02.mkv")
+        #expect(parsed.title == "Harbor" && parsed.year == 1984)
+        #expect(parsed.kind == .episode && parsed.season == 1 && parsed.episodes == [2])
+    }
+
     @Test
     func `Anime absolute numbering remains unresolved beside a catalog label`() {
         let parsed = FilenameParser.parse("Example Anime [tvdbid-2001] - 012.mkv")
@@ -115,11 +163,52 @@ struct FilenameParserTests {
         #expect(parsed.episodes != [4, 3, 2])
     }
 
-    @Test(arguments: ["Show.1x02-03.mkv", "Show.S01E02-03.mkv", "Show.S01E02-E03-E04.mkv"])
+    @Test(arguments: [
+        "Show.1x02-03.mkv", "Show.S01E02-03.mkv", "Show.S01E02-E03-E04.mkv",
+        "Show.S01E02-S01E03.mkv", "Show.S01E02 - E04.mkv", "Show.S01E02.E04.mkv",
+        "Show.S01E02.S02E01.mkv", "Show.1x02 1x03.mkv", "Show.1x02-S02E03.mkv",
+        "Show.S01E02 - 04.mkv", "Show.S01E02 [tvdbid-42] - S01E04.mkv",
+        "Show.S01E02–E04.mkv", "Show.S01E02,03.mkv"
+    ])
     func `Malformed ranges cannot silently rename only the first episode`(leaf: String) {
         let parsed = FilenameParser.parse(leaf)
+        #expect(parsed.title == "Show")
+        #expect(parsed.kind == .episode)
         #expect(parsed.episodes.isEmpty)
         #expect(!parsed.warnings.isEmpty)
+    }
+
+    @Test(arguments: [
+        "Show.S01E02, 03, 04.mkv", "Show.S01E02, 03.1080p.mkv",
+        "Show.1x02 + 03 + 04 [tvdbid-42].mkv", "Show.S01E02 - 04.WEB-DL.mkv",
+        "Show.S01E02 & 03 & 04.720p.mkv", "Show.S01E02-E03, 04.2160p.mkv",
+        "Show.S01E02, 03, 04 - Finale.mkv", "Show.1x02 + 03 + 04: Finale.mkv",
+        "Show.S01E02 & 03 – Finale [720p].mkv", "Show.S01E02, 03 [1080p].mkv",
+        "Show.S01E02, 03[1080p].mkv", "Show.1x02 + 03(720p).mkv",
+        "Show.S01E02-E03 & 04{WEB-DL}.mkv"
+    ])
+    func spacedEpisodeListsRequireReview(leaf: String) {
+        let parsed = FilenameParser.parse(leaf)
+        #expect(parsed.kind == .episode && parsed.title == "Show" && parsed.season == 1)
+        #expect(parsed.episodes.isEmpty)
+        #expect(parsed.warnings.contains { $0.contains("episode range") })
+        #expect(ManualMetadataDraft(parsed: parsed, selection: nil).episodes.isEmpty)
+    }
+
+    @Test(arguments: ["S01E02 - 1080p", "S01E02 - Episode 5", "1x02.1920x1080",
+                      "S01E02 - 24 Hours", "S01E02 - 5.1 AAC", "S01E02 - Earth",
+                      "S01E02 - 24 Hours.1080p", "S01E02 - 2001 A New Era", "S01E02 - 5.1 AAC.720p",
+                      "1x02 - 24-7 [1080p]", "S01E02 - 24 Hours[720p]", "S01E02 - 5.1 [AAC]",
+                      "S01E02 - 12:30", "S01E02 - 24: The Long Day", "S01E02 - 24 [Fan Edit]",
+                      "S01E02 {edition-S02E03} [tvdbid-4]"])
+    func releaseAndEditionLabelsDoNotInventExtraEpisodes(token: String) {
+        let parsed = FilenameParser.parse("Show.\(token).mkv")
+        #expect(parsed.season == 1 && parsed.episodes == [2])
+    }
+
+    @Test func cleanedMotorsportMarkersLeaveNoEmptyWrappers() {
+        let parsed = FilenameParser.parse("F1 (2024) R04 Bahrain Race [1080p].mkv")
+        #expect(parsed.episodeTitleHint == "Bahrain Grand Prix - Race")
     }
 
     @Test(arguments: ["Film.2020.CD1.mkv", "Film.2020.Part.1.mkv", "Film.Part.1.2020.mkv",
@@ -137,6 +226,16 @@ struct FilenameParserTests {
         #expect(parsed.title == "Film")
         #expect(parsed.year == 2020)
         #expect(parsed.part == part)
+    }
+
+    @Test func sequelNumbersAreDistinctFromSplitMarkers() {
+        let ordinary = FilenameParser.parse("North Pier Part 2 (2020).mkv")
+        #expect(ordinary.title == "North Pier Part 2" && ordinary.year == 2020 && ordinary.part == nil)
+        let split = FilenameParser.parse("North Pier Part 2 (2020) - pt2024.mkv")
+        #expect(split.title == "North Pier Part 2" && split.year == 2020 && split.part == 2024)
+        let conflicting = FilenameParser.parse("North Pier Part 2 (2020) - pt1 - pt2.mkv")
+        #expect(conflicting.title == "North Pier Part 2" && conflicting.year == 2020)
+        #expect(conflicting.part == nil && !conflicting.warnings.isEmpty)
     }
 
     @Test(arguments: ["Film (2020) - pt0.mkv", "Film (2020) - pt999999999999999999999.mkv"])

@@ -29,7 +29,10 @@ enum Preflight {
         // historical layouts that predate the current companion association rules.
         var companionParents: [String: RenameDestination] = [:]
         if !allowStaging {
-            for entry in changed where entry.source.kind == .sidecar {
+            for entry in changed where entry.source.kind == .sidecar || entry.source.kind == .video {
+                if entry.source.kind == .video {
+                    companionParents[parentKey(entry.source)] = sourceDirectory(entry.source)
+                }
                 if let identity = entry.destinationParentIdentity {
                     companionParents[directoryKey(identity)] = destinationDirectory(entry)
                 }
@@ -45,7 +48,9 @@ enum Preflight {
                     equivalentLeaf($0, caseSensitive: caseSensitive)
                 }
                 if let destination = companionParents[parentID] {
-                    for name in listing.leaves where SidecarAssociator.videoExtensions.contains((name as NSString).pathExtension.lowercased()) {
+                    for name in listing.leaves {
+                        let ext = (name as NSString).pathExtension.lowercased()
+                        guard ScanRequest.videoExtensions.contains(ext) || ScanRequest.sidecarExtensions.contains(ext) else { continue }
                         companionOccupants.append(DestinationOccupant(destination: destination, leafName: name,
                             isDirectory: listing.directories.contains(Data(name.utf8))))
                     }

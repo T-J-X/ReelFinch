@@ -106,6 +106,19 @@ public extension MetadataProvider {
     }
 }
 
+extension ProviderPayload {
+    /// Reject ambiguous video records while this response can still be evicted.
+    /// The request layer also protects callers using other provider adapters.
+    func validatedCandidates(by client: ProviderClient,
+                             _ read: @Sendable () throws -> [MetadataCandidate]) async throws -> [MetadataCandidate] {
+        try await validated(by: client) {
+            let records = try read()
+            guard Set(records.lazy.map(\.identity)).count == records.count else { throw ProviderError.malformedResponse }
+            return records
+        }
+    }
+}
+
 /// Numeric catalog IDs and externally assigned identifiers have distinct
 /// formats. In particular, IMDb identifiers retain their leading zeroes.
 func canonicalRecordID(_ value: String) throws -> String {
@@ -133,7 +146,11 @@ public protocol ProviderTokenStore: Sendable {
     func removeToken() async throws
 }
 
-func catalogYear(_ date: String?) -> Int? { date.flatMap { Int($0.prefix(4)) } }
+func catalogYear(_ date: String?) -> Int? {
+    guard let prefix = date?.prefix(4), prefix.utf8.count == 4,
+          prefix.utf8.allSatisfy({ (48...57).contains($0) }), let year = Int(prefix), year > 0 else { return nil }
+    return year
+}
 func nonempty(_ string: String?) -> String? {
     guard let string, !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
     return string

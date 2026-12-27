@@ -181,16 +181,18 @@ struct ProviderPayload: Sendable {
     let data: Data
     let fetchedAt: Date
     let isStale: Bool
-    fileprivate let responseID = UUID()
+    let responseID = UUID()
 
     /// A successful HTTP status does not prove that a catalog returned the
     /// requested record. Let an explicit retry replace this exact response.
     func validated<Value: Sendable>(by client: ProviderClient,
                                     _ read: @Sendable () throws -> Value) async throws -> Value {
         do { return try read() }
-        catch ProviderError.malformedResponse {
+        catch let error as ProviderError where error == .malformedResponse || error == .missingEpisode {
+            // A published season can gain episodes before its normal expiry.
+            // Let the next explicit request replace only the incomplete response.
             await client.discard(self)
-            throw ProviderError.malformedResponse
+            throw error
         }
     }
 }
@@ -274,9 +276,13 @@ actor ProviderClient {
     }
 
     func discard(_ payload: ProviderPayload) {
-        // Match this response, never a later refill for the same URL.
-        guard let key = entries.first(where: { $0.value.payload.responseID == payload.responseID })?.key else { return }
-        entries.removeValue(forKey: key)
+        discard(responseIDs: [payload.responseID])
+    }
+
+    func discard(responseIDs: Set<UUID>) {
+        // Match only the bytes that failed validation, never a later refill
+        // for the same URL. Page checks retain IDs rather than response bodies.
+        entries = entries.filter { !responseIDs.contains($0.value.payload.responseID) }
     }
 
     func clearCache() {

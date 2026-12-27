@@ -1,5 +1,93 @@
 # ReelFinch production-polish work board
 
+## Stop boundaries and corrected catalog responses · 27 December 2026
+
+Continues the verified private tree `d70f46a49c0e7a4bebb135b29943dacdb27870c3`. The coordinator integrated the returned changes and owns the [current gate record](IMPLEMENTATION_STATUS.md). Recheck the [signed review parent](CLOUD_HANDOFF.md) and hand only the latest cumulative patch to Dot.
+
+| Owner | Returned scope | Regression focus |
+| --- | --- | --- |
+| Catalog reviewer | TheTVDB adapter and synthetic reply cases | Corrected seasons and pages, missing dates and lookup identity. |
+| Quality reviewer | Group dependencies and ownership probes | Mixed video extensions, newly arrived tracks and safe stopping points. |
+| Inspector reviewer | Existing hierarchy UI test and in-memory executor probes | Actual comparison state, interrupted groups and held folder handles. |
+| Coordinator | TMDb and shared types, executor, live companion checks, indicator, integration and handoff | Exact mappings, cancellation and recovery outcomes, test runs and source replay. |
+
+**Next on Mac** — Use both [APFS case modes and the native app](CLOUD_HANDOFF.md#required-mac-acceptance). Confirm the late-arrival, mixed swap, descriptor budget and hierarchy comparison scenarios. Capture actual CPU, memory, rendering, accessibility, journal and recovery evidence with approved synthetic fixtures. The desktop and any authenticated service checks require separate authorization.
+
+## Poster choice and large reviews · 27 December 2026
+
+Continues the private folder and cancellation checkpoint `eed5992f1749e13e969f29b3f73bde159ab5acd8`. Only the latest cumulative patch belongs on the [signed review branch](CLOUD_HANDOFF.md). Dot verifies the parent and exact tree before owner-local signing.
+
+| Owner | Scope handed back | Verification |
+| --- | --- | --- |
+| Coordinator | App integration, review presentation, scan and poster state, tests and evidence | Check the [current portable record](IMPLEMENTATION_STATUS.md) and clean patch replay. |
+| Catalog reviewer | Search lifecycle and source identity | Reproduced a lost first opt-in during a search and outdated labels after moves. |
+| Inspector reviewer | Synthetic poster choices and scans | Verified consent resets, replacement images, unchanged versions and the 16-choice limit. |
+| Quality reviewer | Synthetic review and Apply boundary | Checked moved roots, invalid plans, duplicate clicks, cancellation and grant cleanup before any filesystem action. |
+
+**Next on Mac** — Use the [real entry points](CLOUD_HANDOFF.md#user-entry-points) to profile large reviews, verify the poster menu at capacity, inspect VoiceOver and keyboard focus, and exercise an interrupted operation on disposable APFS. Record native results separately from the synthetic probes.
+
+## Batch review and catalog retry integrity · 27 December 2026
+
+The previous local tree `5f056f2d3e156ebfb5d8989a5931b2ae02737cae` was independently replayed for signing. This pass continued from that tree.
+
+| Owner | Exclusive paths or scope | Verification |
+| --- | --- | --- |
+| `/root/catalog` | TVDBProvider.swift, CatalogBoundaryTests.swift | Contradictory IDs and episode numbers across three pages, corrected responses on retry and unrelated cache preservation. |
+| `/root/quality` | LibraryOrganization.swift, LibraryOrganizationTests.swift | Missing catalog-tag delimiters, loose-file controls and distinct records sharing a title/year folder. |
+| `/root/inspector` | Private offline app probes and ReelFinchUITests.swift | Recheck row conflicts after correcting, excluding or rerouting a file. |
+| `/root` | Remaining files, integration, tests and handoff | Review draft consistency, cancellation, batch speed, current workspace targets and precise destination inventory. |
+
+The coordinator integrated the returned files. Independent review reproduced a selected category being replaced between reads and cancelled reviews entering preflight. The updated resolver checks selected directory identities at each step. Preview and review both stop superseded work. See the [portable evidence](IMPLEMENTATION_STATUS.md) for what ran.
+
+**Next bounded checks** — On the authorized Mac, run the [selected-category discovery and workspace conflict checks](CLOUD_HANDOFF.md#required-mac-acceptance). Profile repeated batch edits and switching naming profiles on 5,000 synthetic videos with subtitles. Confirm that exclusions, file identity changes, cancelled searches and closing sheets preserve the correct rows, artwork and permissions. Verify the exact signed head before applying any cumulative handoff.
+
+## Poster consistency and companion ownership — 27 December 2026
+
+Continue from the privately verified local tree `75ac9d91c26b4989e6bde7c287a3c75f84a9972a`. Recheck [the signed review head](CLOUD_HANDOFF.md) before handing off changes.
+
+| Owner | Exclusive paths | Check |
+| --- | --- | --- |
+| `/root/inspector` | MagneticMatchBridge.swift and ReelFinchUITests.swift | Display the same reviewed poster in Dual Rail. Preserve source selection, accessibility and the frozen plan. |
+| `/root/catalog` | CatalogPoster.swift and ReviewedPosterTests.swift | Reject explicitly unrelated TheTVDB art while preserving valid legacy posters. |
+| `/root/quality` | RenamePlannerTests.swift | Cover incoming videos, excluded subtitles, orphaned files, harmless moves and live rechecks. |
+| `/root/quality` | DestinationExecutionTests.swift | Exercise a late subtitle between Review and Apply on disposable APFS. |
+| `/root/inspector` | ReelFinchUITests.swift | Verify that a blocked subtitle leads back to the correct video for correction. |
+| `/root` | Integration, remaining source and shared checks | Verify regressions, bound transfers across consent changes, protect multipart naming and keep existing companion ownership intact. |
+
+All three workers returned their files to the coordinator. Independent reviewers checked the fixed parser patterns, directory identities and mixed-case VobSub exchanges. The coordinator moved flat routing to the existing cancellable worker. The [evidence](IMPLEMENTATION_STATUS.md) separates synthetic package and app logic checks from [Mac acceptance](CLOUD_HANDOFF.md#user-entry-points).
+
+**Next bounded checks** — Reconcile the signed review head before applying any handoff. On a Mac, compare the Table and Dual Rail thumbnails at narrow widths, follow an occupied subtitle back to its owner, and test a late subtitle on disposable APFS. Profile row refresh while editing a large selection and cancelling preview. Keep live provider checks separate from offline fixtures.
+
+## Match controls and entry points — 27 December 2026
+
+The first local tree `aa6e7ff8ec3b290df8e5d46f78022b6f80cdbb9b` replayed against the signed parent below. Continue in the same worktree. If the owner signs an intermediate tree, reconcile the remaining files against the new head.
+
+| Owner | Scope | Proof |
+| --- | --- | --- |
+| `/root/catalog` | CatalogSearchWorkflowTests.swift | Only an explicit search sends a supported movie ID. Reject labels from folders, TV, music and other catalogs. |
+| `/root/quality` | ReelFinchUITests.swift | Exercise the filename control through the real table in an isolated, credential-free session. Defer execution to macOS. |
+| `/root/inspector` | Read-only asset and README review | Verify genuine source images and the claims supported by tests. |
+
+Workers returned their assigned files. Offline checks include the real draft, query and result accessors. The [Release selectors](CLOUD_HANDOFF.md#user-entry-points) still need a Mac. Use this board for active assignments and [current evidence](IMPLEMENTATION_STATUS.md) for completed checks.
+
+**Next bounded checks** — Verify how poster cancellation behaves across a reset, keep thumbnails consistent between Table and Dual Rail, and test whether incoming videos could steal an excluded subtitle. Check multipart titles by generating and reimporting both parts.
+
+
+## Filename IDs and match safety — 27 December 2026
+
+The worktree `work/reelfinch-match-qa` starts at the signed private review head `e3a811161d9ae18ec6632e29ff273a15432add06`. Draft PR #1 remains under owner control. The coordinator owns the worktree, all production files, build lock, integration tests and handoff evidence. Only synthetic, offline cases are in scope.
+
+| Packet | Owner and exclusive paths | Acceptance |
+| --- | --- | --- |
+| Folder reuse | `/root/quality` reviews name parsing and owns LibraryOrganizationTests.swift | Distinguish valid annotated folders from ambiguous or invalid record identities. |
+| Review drafts | `/root/inspector` reviews the native controls and owns CatalogReviewTests.swift | Preserve explicit movie editions and split parts after a yearless movie match without importing episode hints. |
+| Provider boundary | `/root/catalog` reviews catalog requests and owns DirectVideoLookupTests.swift | Check duplicate record and conflicting season evidence with corrected, offline retries. |
+| Integration | `/root` owns remaining paths | Keep suggestions local until an explicit search. Verify the exact candidate tree and provide a private source patch. |
+
+All three workers returned their test files. The coordinator reproduced the failures before fixing them. Follow-up review caught loose media being mistaken for annotated folders, ambiguous number-led titles and stale earlier pages after a catalog conflict. See [current checks](IMPLEMENTATION_STATUS.md).
+
+**Next work** — Verify the Match sheet with tagged movies, stale search errors, duplicate filenames and empty batches. Keep artwork independent of metadata approval. For later [Mac testing](CLOUD_HANDOFF.md#required-mac-acceptance), check one UI selector at a time and record the actual build, APFS volume and result bundle. Live catalog and licensing checks require separate authorization.
+
 ## Catalog matching and review — 26 December 2026
 
 Private `T-J-X/ReelFinch` main was verified at `3e333468d03ca33533112a7616e8025b44613e91`. Only `main` and no open pull requests were found. Work is isolated on local `review/reelfinch-catalog-workflows`. The owner retains signing and publishing control. Use synthetic data in the cloud only. The coordinator owns the build lock, shared app model, settings, localization and review evidence.

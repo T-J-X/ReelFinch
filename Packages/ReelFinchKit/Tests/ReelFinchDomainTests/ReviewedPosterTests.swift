@@ -77,6 +77,37 @@ struct ReviewedPosterTests {
         }
     }
 
+    @Test(arguments: [
+        "v4/season/99", "v4/EPISODE/42", "v4/person/42", "v4/collection/42", "v4/unknown/42",
+        "seasons/42", "episodes/42", "people/42", "series/42/season/1", "v4/movie/42/characters/9"
+    ])
+    func unrelatedScopeInEitherRenditionDropsOnlyTheArtwork(scope: String) {
+        let other = banners + scope + "/posters/unrelated.jpg"
+        let legacy = banners + "posters/legacy.jpg"
+        let film = CatalogIdentity(provider: .tvdb, kind: .movie, recordID: "42")
+        for (full, small) in [(other, legacy), (legacy, other)] {
+            let poster = CatalogPoster(tvdbImage: full, tvdbThumbnail: small)
+            for identity in [film, series] {
+                let result = MetadataCandidate(identity: identity, title: "North Pier", year: 1999, poster: poster)
+                #expect(result.poster == nil)
+                #expect(result.identity == identity && result.title == "North Pier" && result.year == 1999)
+            }
+        }
+    }
+
+    @Test func v4PostersAcceptOnlyTheMatchingTitleAndKeepLegacyThumbnails() throws {
+        let film = CatalogIdentity(provider: .tvdb, kind: .movie, recordID: "42")
+        let small = banners + "_cache/posters/small.jpg"
+        for (scope, identity) in [("movie", film), ("movies", film), ("series", series)] {
+            let large = banners + "v4/\(scope)/42/posters/fixture42.jpg"
+            let poster = try #require(CatalogPoster(tvdbImage: large, tvdbThumbnail: small))
+            #expect(poster.belongs(to: identity))
+            #expect(!poster.belongs(to: identity == film ? series : film))
+            #expect(poster.url(for: .preview).absoluteString == large)
+            #expect(poster.url(for: .thumbnail).absoluteString == small)
+        }
+    }
+
     @Test func movieArtworkRequiresAnActiveConfirmedMatchAndDisappearsWhenItIsRemoved() throws {
         let file = fixture.file("Film.mkv")
         let image = try #require(CatalogPoster(tmdbPath: "/film.jpg"))

@@ -2,6 +2,26 @@
 
 > Current scope: movies, TV/anime and music support in-place renaming or reviewed same-volume destinations, including explicitly planned missing library folders. [SCOPE_UPDATES.md](SCOPE_UPDATES.md) supersedes the original in-place-only contract below. Actual implementation evidence is recorded in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
 
+## Comparing names and reviewing changes
+
+**Preview Names** and **Review Changes** share the same association, naming and conflict checks. The preview can render unconfirmed hints. It returns display rows only. Review binds the generation, paths, directory evidence and canonical digest to the confirmed plan. Only that frozen plan can proceed to Apply. Cancelling during planning discards the partial work before preflight.
+
+The worker builds one immutable view of the plan, including row positions, counts, paths and blockers. Changing the selection reuses it. A duplicate entry ID or invalid digest prevents Apply. Apply rechecks the generation, digest and exact reviewed root paths before handing the plan to the coordinator for live checks. Only recovery can reconcile a nonempty plan with no remaining file changes.
+
+For new library folders, preflight indexes each missing destination by root and path components. A planned directory must be a prefix of a requested missing parent. This index answers only whether the folder is used. Live ancestor identity, destination, collision and volume checks still run.
+
+## Companion ownership · 27 December 2026
+
+Review and fresh preflight compare the original and projected owners of untouched, recognized companions in affected source and destination folders. Losing a unique owner, reassigning a subtitle or making its ownership ambiguous blocks the plan. An existing orphan or an already ambiguous suffix cannot establish a unique owner. Exact destination collisions still block Apply.
+
+**Stop After Current Group** respects both complete filename dependencies and subtitle ownership. For a mixed-extension swap, an incoming track and any departing owner share one staging group. An arriving video also waits for all related outgoing tracks. Owner matching uses the same physical directory and exact stem bytes as the planner.
+
+During Apply, a directory revision change triggers a fresh inventory. The check accounts for staged and published group members, prior completed moves and remaining sources. The executor checks both the full pending plan and the active group before deferring a later ownership conflict. Each exact grant, path spelling and directory identity can share one held directory handle inside the group. Every source still has its own handle.
+
+Directory stamps help detect changes. They cannot lock out another writer. The executor rechecks the journal and named and open source after potentially slow listings. Exclusive publication still guards the last system call against replacement. A failure after a durable intent can require recovery. Prepared Undo and recovery keep their separate journal-based checks.
+
+Validate each included subtitle independently. A long suffix blocks the group and keeps valid sibling proposals visible. The issue retains the source subtitle path. **Show in Workspace** selects its owning video. History and recovery continue to use journaled identities and paths.
+
 ## Cloud source changes — 26 December 2026
 
 A fresh Apply rechecks companion ownership in existing target folders. Before staging a component, the executor checks all known target occupants. After each durable move intent it rechecks the named and held source, both parent directories and the journal binding. A rename still requires `RENAME_EXCL` and verified observations. Other processes can act between the last check and the syscall.

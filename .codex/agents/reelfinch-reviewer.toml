@@ -1,7 +1,5 @@
 name = "reelfinch_reviewer"
 description = "Independently review a ReelFinch packet or frozen candidate for regressions, safety and missing acceptance evidence."
-model = "gpt-6.1-sol"
-model_reasoning_effort = "ultra"
 service_tier = "fast"
 sandbox_mode = "read-only"
 developer_instructions = """

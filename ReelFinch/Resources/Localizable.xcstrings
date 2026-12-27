@@ -1433,6 +1433,16 @@
         }
       }
     },
+    "Choose Review Changes to check the updated names and destinations.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Review Changes to check the updated names and destinations."
+          }
+        }
+      }
+    },
     "Choose Set before entering a shared value.": {
       "localizations": {
         "en": {
@@ -3369,6 +3379,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Files with individual corrections: %lld. Confirm the complete batch to save."
+          }
+        }
+      }
+    },
+    "Fill %@ ID %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fill %@ ID %@"
+          }
+        }
+      }
+    },
+    "Fill the movie ID without searching. Check the ID before you choose Search.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fill the movie ID without searching. Check the ID before you choose Search."
           }
         }
       }
@@ -6823,6 +6853,16 @@
         }
       }
     },
+    "Release one local poster for a video outside this scan. The image and video files stay unchanged.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Release one local poster for a video outside this scan. The image and video files stay unchanged."
+          }
+        }
+      }
+    },
     "Remove Credential": {
       "localizations": {
         "en": {
@@ -6839,6 +6879,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Remove Local Poster"
+          }
+        }
+      }
+    },
+    "Remove Unlisted Poster": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Unlisted Poster"
           }
         }
       }
@@ -7993,6 +8043,26 @@
         }
       }
     },
+    "Search complete · %lld with results · %lld with no matches · %lld to check": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search complete · %lld with results · %lld with no matches · %lld to check"
+          }
+        }
+      }
+    },
+    "Search complete. Select a result to inspect the match.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search complete. Select a result to inspect the match."
+          }
+        }
+      }
+    },
     "Search finished. Choose a catalog match in the inspector.": {
       "localizations": {
         "en": {
@@ -8029,6 +8099,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Search names, metadata, artists, albums or paths"
+          }
+        }
+      }
+    },
+    "Search needs attention. Check the details in Choose Match…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search needs attention. Check the details in Choose Match…"
           }
         }
       }
@@ -10169,6 +10249,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Unknown titles and filler/recap flags stay unknown. Missing titles can block a filename template that requires them; a confirmed mapping does not fill in catalog facts."
+          }
+        }
+      }
+    },
+    "Unverified filename ID": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unverified filename ID"
           }
         }
       }

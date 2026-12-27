@@ -32,6 +32,20 @@ public struct CatalogSearchRequest: Sendable, Hashable {
         }
     }
 
+    /// Filling a draft neither submits the request nor confirms the filename.
+    /// Numeric IDs only belong to the catalog named by the marker.
+    public static func movieIDHint(forLeafName leaf: String, provider: ProviderID, language: String) -> Self? {
+        guard provider == .tmdb || provider == .tvdb,
+              let label = FilenameParser.movieLabel(in: leaf) else { return nil }
+        let field: Field
+        if label.namespace == provider.rawValue { field = .recordID }
+        else if label.namespace == "imdb" { field = .imdbID }
+        else { return nil }
+        guard let hint = try? Self(provider: provider, kind: .movie, field: field, value: label.value, language: language),
+              hint.value == label.value else { return nil }
+        return hint
+    }
+
     public init(provider: ProviderID, kind: MediaKind, field: Field = .title, value: String,
                 language: String, year: String? = nil, artist: String? = nil, album: String? = nil) throws {
         guard Self.fields(for: provider, kind: kind).contains(field) else { throw ProviderError.unsupportedLookup }

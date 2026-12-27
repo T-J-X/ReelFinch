@@ -1,10 +1,6 @@
 # ReelFinch quick start
 
-Current verified local delivery: **ReelFinch 0.1.14 (15)**. Fresh 278-function package checks, actual offline model checks, normal production Release, separate Release test compilation, matched Debug and complete DMG/PKG verification passed. Three isolated production startup sessions and all eleven production Naming/Providers Settings routes passed their bounded checks. The Settings images rendered Dark; a requested Light argument does not establish Light acceptance. This update wraps complete match-review paths, explains filename templates and Append Token, names the inclusion action, adds Library Edit Metadata (⌥⌘E), and strengthens History identity and directory-capture checks. See [current results](../docs/COMPLETION_RESULTS.md), [candidate](../.build/finish-20261010/delivery/candidate.json) and [implementation status](../docs/IMPLEMENTATION_STATUS.md). Music Apply/History/Undo, matched Debug Light/Dark Settings and controlled Debug-to-Release recovery passed bounded checks. The direct Library Edit/video workflow remains unqualified; actual failures and remaining gates are separate in the current results. Current iTunes search passed; Jikan timed out in one bounded attempt. Full GUI, VoiceOver/audits/Instruments, native hierarchy, configured live providers, installed upgrade, older macOS/physical Intel and public release remain open.
-
-The historical **0.1.10 (11)** delivery passed production Release/test compilation, 120 offline provider-error model checks and [complete DMG/PKG verification](../.build/gui-continuation-20261001/delivery-0110/delivery-verification.json). Its [candidate identity](../.build/gui-continuation-20261001/delivery-0110/candidate.json) remains historical evidence.
-
-The preserved 0.1.9 [delivery verification](../.build/denied-native-20261001/delivery-019/delivery-verification.json), [candidate identity](../.build/denied-native-20261001/delivery-019/candidate.json) and [GUI/UX results](GUI_UX_POLISH_RESULTS.md), 0.1.8 [delivery verification](../.build/denied-native-20261001/delivery/delivery-verification.json) and [candidate identity](../.build/denied-native-20261001/delivery/candidate.json), [earlier native acceptance](FINAL_NATIVE_ACCEPTANCE_RESULTS.md) and [continued results](CONTINUED_POLISH_RESULTS.md) remain historical evidence.
+This guide covers the current [source review](CLOUD_HANDOFF.md). Earlier Mac builds and installer checks apply only to their recorded versions. Use disposable media to evaluate changes until this revision passes [Mac acceptance](CLOUD_HANDOFF.md#required-mac-acceptance).
 
 ReelFinch renames movie, TV/anime episode and music files in their current folders, or organizes them beneath a chosen destination on the same local APFS volume. You review metadata, exact filenames, destination paths and any missing folders to create before anything changes.
 
@@ -29,6 +25,8 @@ In **Settings → Appearance**, choose **System Default**, **Navy**, **Midnight*
 3. In **Metadata & Naming**, use **Edit Metadata…** for offline naming, or choose a video/music catalog and explicitly search it. Nothing searches a catalog automatically on import. **Search Catalogs** searches supported selected files, or included files when nothing is selected; filters do not reduce that included set. Setup messages apply only to the catalogs needed for those targets. **Provider Setup…** opens Providers, and **Templates…** opens Naming directly.
 4. Confirm the exact identity. Movies need the intended title and release year. TV uses the series title, **series premiere year**, season and actual episode numbers; season 0 is for specials. Enter each episode's title separately for multi-episode files. Music results should match the artist, album/release and track/disc position you intend.
 
+If you rename a file outside ReelFinch, rescan before continuing. When the scan still identifies the same file and content, it keeps confirmed metadata, chosen posters and inclusion. Search results for the old name are cleared. Check the new name before searching again. A changed file needs a fresh review.
+
 Select one file and click **Edit Metadata…** in **Metadata & Naming** to start there, with other eligible included files available through **Save & Previous/Next**. The Library command (⌥⌘E) is implemented; its current native dispatch check remains open in the delivery results. The queue can retain files hidden by filters; editing an excluded selected file does not include it for renaming. Save updates workspace metadata only; files change later through Review Changes. Each Save & Previous/Next action validates and saves the current file before navigating; Cancel does not save the current draft. **Review Matches…** opens the catalog results for those files in a review queue. Previous/Next changes the file without confirming it; choosing an exact match advances only after a successful resolution. Anime episode results first open their separate mapping review. Music searches let you refine title, artist, album and year without changing confirmed metadata. Blank optional search fields remove that search constraint.
 
 Check the selectable **Source Path** in the metadata editor before editing. It follows the active file when you use Save & Previous/Next, so files with the same filename in different folders remain distinguishable. Long paths wrap and can be scrolled. Match review also shows the complete selectable Source Path in its bounded scrollable header; check the active path before choosing a catalog match.
@@ -51,6 +49,10 @@ When TMDb or TheTVDB is selected, the workspace and **Settings → Providers** s
 
 In this source candidate, **Choose Match…** opens the current file without starting a search. Check the folder and filename, choose **Movie** or **TV Series**, then select a search method. A title search can use a year. Leave the year blank to remove that constraint. A record lookup sends the selected identifier without the guessed title. A numeric ID belongs to the selected service and media type.
 
+**Unverified filename ID** can appear for a movie with its own year and one supported label, such as `North Pier (1999) {tmdb-42}.mkv`. Choose **Fill TMDb ID 42** to copy it into the search field. Check it before choosing **Search**. Switch back to **Title** to see your earlier edits. The label alone never confirms a match.
+
+After a workspace search, the counts describe the files you submitted. Select the same group and choose **Review Matches…** to inspect results, empty searches and errors. For a single file use **Choose Match…**. A failed confirmation leaves your reviewed metadata intact.
+
 | Selected catalog | Movie | TV series |
 | --- | --- | --- |
 | TMDb | Title, TMDb ID, IMDb ID | Title, TMDb ID, IMDb ID, TheTVDB series ID |
@@ -58,9 +60,17 @@ In this source candidate, **Choose Match…** opens the current file without sta
 
 Turn on **Show posters** here or **Show movie and TV posters** in **Settings → Providers** to allow online artwork. Select a result to inspect its catalog record. Click its thumbnail for a larger preview and source credit. If a poster is missing, compare the record ID, title, release year and description. An image alone never confirms a match.
 
+You can confirm a match with posters off. If you enable them later in this workspace, ReelFinch can show the same record’s artwork without repeating the search. After a cache reset or catalog change, search again if you need a fresh reference.
+
 For a series, check **Aired Season** and **Episodes** against the selected provider. Use season 0 for specials and a comma-separated list for a multi-episode file. **Use This Match** resolves the episodes and updates only the current file. Check the proposed filename and destination, then inspect **Review Changes** before applying anything.
 
 For an offline image, select a video in the file table and click **Choose Local Poster…** in the inspector. Select one downloaded JPEG, PNG or WebP, review it and choose **Use Poster**. A local image takes precedence. **Remove Local Poster** releases the selection and reveals an eligible online poster if enabled. These display choices last for the workspace session. They do not add image files, edit tags or enter the rename plan.
+
+You can keep 16 local posters at a time. To make room, remove a poster from its video. If you stopped scanning subfolders, select a video without local artwork and check **Remove Unlisted Poster** for the relative path of a video outside the completed scan. Removing a choice leaves both files untouched. Filtering the table never makes a video unlisted.
+
+The verified image follows the file between **Table** and **Dual Rail**. If **Review Changes…** flags a subtitle, read its path and choose **Show in Workspace** to correct its video. Rescan if a subtitle appeared since your last review. A blocked review never applies part of the plan. Correcting a name, excluding a file or changing the destination clears the old plan’s conflict markers. Choose **Review Changes…** again to check all included files together.
+
+If a movie’s IMDb ID conflicts with its TMDb detail, recheck the ID and search again. If a season or episode is missing, verify the aired numbers and retry **Use This Match**. ReelFinch can refresh the affected catalog responses without clearing unrelated records. It never tries another provider on its own.
 
 ## Identify anime with Jikan
 
@@ -84,7 +94,7 @@ Each shared field starts at **Keep**. Choose **Set** and enter a value to replac
 
 Review the per-file Current/Proposed metadata and filename examples, including rows seeded from unconfirmed filename hints. Episode numbers and their individual titles, music track numbers, and movie part numbers are retained; no sequence is assigned automatically. Existing catalog provenance and music release/storefront evidence remain visible with explicit overrides. Changing a TV season drops the old per-episode IDs because that mapping is no longer verified.
 
-**Per File** lets you correct the selected row’s episode numbers/titles, music title/track/disc values or movie part without assigning a sequence to the group. Shared Set/Clear values apply afterwards, and Keep retains your individual correction. Reset This File restores that file’s draft. Any shared or individual change resets acknowledgment; one invalid row blocks the entire save.
+**Per File** lets you correct the selected row’s episode numbers/titles, music title/track/disc values or movie part without assigning a sequence to the group. Shared Set/Clear values apply afterwards, and Keep retains your individual correction. Reset This File restores that file’s draft. Any shared or individual change resets acknowledgment. One invalid row blocks the entire save. Enter episode numbers as `1, 2, 3` or `1 2 3`. Correct a gap such as `1,,3` before confirming.
 
 Check **Source Path** in both Per File and the selected file's original metadata comparison. Both show the selected file's exact path, including its containing folders; changing selection updates both. The paths are selectable and remain available by scrolling.
 
@@ -138,11 +148,15 @@ Only qualified local writable APFS is eligible, with source and destination on t
 
 The workspace shows **Current Name** and **New Name** together, with source and destination paths when a move is configured. Select a file to read the complete values, including long names. Check the exact companions before proceeding; music artwork and lyrics are not automatically included.
 
-Click **Review Changes…** in the footer or Library menu, to freeze the exact plan. Inspect the paired filenames and full paths, companions, and **Folders to Create on Apply** list. A file can move even when its leaf filename stays the same. Resolve blockers or explicitly exclude affected rows, then review again. **Rename N Files**, **Move N Files**, or **Rename and Move N Files** applies only that reviewed plan. Changed naming settings, metadata, routing or source files require a fresh review.
+If the comparison says **No Proposal** beside a filename, read the reason under **Target Path** or **Estimated Target Path**. A saved **Organize Library Folders** destination needs Plex or Jellyfin. Restore that preset or choose another destination layout.
+
+Click **Review Changes…** in the footer or Library menu to freeze the exact plan. Inspect the paired filenames and full paths, companions, and **Folders to Create on Apply** list. A file can move even when its leaf filename stays the same. Resolve blockers or explicitly exclude affected rows, then review again. **Rename N Files**, **Move N Files**, or **Rename and Move N Files** applies only that reviewed plan. Changed naming settings, metadata, routing or source files require a fresh review.
 
 Select a file in the frozen review or an operation's History, then choose **Metadata Source…** in the comparison header. Read its retained manual/catalog identity, effective facts and reviewed edits without changing the plan. A companion displays its primary video's naming metadata. Missing evidence in an older record remains unknown. Anime source numbering and reviewed target-season mapping are shown separately. Current workspace edits or provider preferences do not replace these retained facts. Use **Close** or Escape to leave metadata details and return to the review. **Back** or another Escape then leaves the review without applying it.
 
-Apply rechecks file and directory identities, granted access and collisions immediately before exclusive filesystem operations. Existing destinations are never overwritten. Missing-folder creation is journaled before creation and its identity recorded afterward; an interruption with uncertain ownership blocks recovery rather than silently adopting that folder. A batch may partially complete, leaving created folders; History records actual outcomes.
+Apply rechecks identities, access and collisions before exclusive filesystem operations. It records each folder creation in the journal and checks the new identity. Uncertain ownership blocks recovery. Keep other apps from changing these folders during a rename.
+
+**Stop After Current Group** lets related moves finish together. For example, swapping two videos can also move a subtitle in the same group, even when their video extensions differ. A new file or another conflict can interrupt a group. Check **History** before retrying. A partially completed batch may leave created folders.
 
 If refreshing files fails or stops after an operation, its completed/stopped result remains visible. Read **History** for recorded outcomes and available recovery/Undo, then **Rescan** before reviewing further changes. Completed changes can remain even when a scan is incomplete; stopping is not rollback.
 

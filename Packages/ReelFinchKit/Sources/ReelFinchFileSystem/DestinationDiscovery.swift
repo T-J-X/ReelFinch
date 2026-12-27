@@ -46,8 +46,12 @@ enum DestinationDiscovery {
 
     /// Resolves only the requested paths. Missing components are recorded, never created during preview.
     static func resolve(root: URL, rootID: UUID, requestedPaths: [[String]],
+                        requiredDirectories: [RenameDestination],
                         cancellation: FileOperationCancellation) throws -> DestinationInventory {
+        if cancellation.isCancelled { throw FileSystemError.cancelled }
+        let bindings = try RequiredDestinationDirectories(rootID: rootID, expected: requiredDirectories)
         let access = try RootAccess(url: root)
+        try bindings.verify([], identity: access.identity)
         var directories: [DestinationDirectory] = []
         var planned: [String: PlannedDirectory] = [:]
         var seen: Set<Data> = []
@@ -83,6 +87,7 @@ enum DestinationDiscovery {
                 }
                 existing.append(component)
                 identity = objectIdentity(information, volume: access.volume)
+                try bindings.verify(existing, identity: identity)
                 parent = try access.parent(existing, expected: identity)
             }
             try access.verifyParent(existing, expected: identity, descriptor: parent.value)
@@ -90,6 +95,7 @@ enum DestinationDiscovery {
                 let maximum = fpathconf(parent.value, _PC_NAME_MAX)
                 for count in (existing.count + 1)...components.count {
                     let prefix = Array(components.prefix(count))
+                    try bindings.verify(prefix, identity: nil)
                     try NamingEngine.validateDirectoryLeaf(components[count - 1], maximumNameBytes: maximum > 0 ? maximum : 255)
                     let directory = PlannedDirectory(rootID: rootID, components: prefix,
                         ancestorComponents: existing, ancestorIdentity: identity)

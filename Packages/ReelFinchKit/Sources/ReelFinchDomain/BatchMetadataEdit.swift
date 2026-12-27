@@ -85,6 +85,16 @@ public struct BatchMetadataEdit: Sendable, Equatable {
     /// Validates every draft and previews the same explicitly chosen edits for each file.
     public func review(sources: [BatchMetadataSource], language: String, order: EpisodeOrder,
                        requiresSharedChange: Bool = true) -> BatchMetadataReview {
+        review(sources: sources, language: language, order: order,
+               requiresSharedChange: requiresSharedChange, checkCancellation: {})
+    }
+
+    /// Let a superseded draft stop without publishing a partial review or
+    /// treating cancellation as a metadata validation error on one row.
+    public func review(sources: [BatchMetadataSource], language: String, order: EpisodeOrder,
+                       requiresSharedChange: Bool = true,
+                       checkCancellation: () throws -> Void) rethrows -> BatchMetadataReview {
+        try checkCancellation()
         var issues: [String] = []
         if sources.isEmpty { issues.append("Select at least one media file to edit.") }
         if requiresSharedChange && !hasChanges { issues.append("Choose Set or Clear for at least one shared field.") }
@@ -96,7 +106,8 @@ public struct BatchMetadataEdit: Sendable, Equatable {
         if changes.contains(where: { $0.value != .keep && !allowed.contains($0.key) }) {
             issues.append("A chosen field does not apply to this media type. Keep it unchanged or edit a compatible group.")
         }
-        let rows = sources.map { source -> BatchMetadataReviewRow in
+        let rows = try sources.map { source -> BatchMetadataReviewRow in
+            try checkCancellation()
             guard source.draft.kind == kind, source.previous == nil || source.previous?.kind == kind else {
                 return BatchMetadataReviewRow(id: source.id, draft: source.draft, selection: nil,
                     issues: ["Select files of one media type. Batch editing cannot change a file's media type."])

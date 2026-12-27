@@ -61,11 +61,19 @@ public struct ManualMetadataDraft: Sendable, Equatable {
 
     /// Validates and sorts numbering without moving titles between episodes.
     public func episodeNumbers() throws -> [Int] {
-        let components = episodes.split { $0 == "," || $0.isWhitespace }
-        let numbers = components.compactMap { Int($0) }
-        guard !components.isEmpty else { throw ManualMetadataError.missingEpisodeNumbers }
-        guard components.count == numbers.count, numbers.allSatisfy({ (1...9999).contains($0) }),
-              Set(numbers).count == numbers.count else { throw ManualMetadataError.invalidEpisodeNumbers }
+        guard !episodes.allSatisfy(\.isWhitespace) else { throw ManualMetadataError.missingEpisodeNumbers }
+        var numbers: Set<Int> = []
+        // Whitespace can separate numbers. An explicit comma must still have
+        // a value on both sides, including during individual batch repairs.
+        for field in episodes.split(separator: ",", omittingEmptySubsequences: false) {
+            let tokens = field.split(whereSeparator: \.isWhitespace)
+            guard !tokens.isEmpty else { throw ManualMetadataError.invalidEpisodeNumbers }
+            for token in tokens {
+                guard token.utf8.allSatisfy({ (48...57).contains($0) }),
+                      let number = Int(token), (1...9999).contains(number),
+                      numbers.insert(number).inserted else { throw ManualMetadataError.invalidEpisodeNumbers }
+            }
+        }
         return numbers.sorted()
     }
 

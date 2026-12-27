@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import ReelFinchDomain
 
 /// Loads catalog artwork without API credentials. Only compressed bytes are cached, in memory.
@@ -18,20 +19,24 @@ public actor PosterLoader {
     private var flights: [URL: Flight] = [:]
     private var queue: [URL] = []
     private var active = 0
-    private var generation = UUID()
+    private var generation: UUID
+    private nonisolated let permittedGeneration: Mutex<UUID>
 
     /// Creates an isolated, ephemeral image client. Linux has no live transport.
-    public init() {
+    public init(generation: UUID = UUID()) {
         #if os(Linux)
-        self.init { _ in throw ProviderError.offline }
+        self.init(generation: generation) { _ in throw ProviderError.offline }
         #else
         let session = PosterSession()
-        self.init { try await session.fetch($0) }
+        self.init(generation: generation) { try await session.fetch($0) }
         #endif
     }
 
-    init(maximumConcurrent: Int = 3, maximumCacheBytes: Int = 24 * 1024 * 1024, maximumEntries: Int = 64,
+    init(generation: UUID = UUID(), maximumConcurrent: Int = 3,
+         maximumCacheBytes: Int = 24 * 1024 * 1024, maximumEntries: Int = 64,
          fetch: @escaping @Sendable (URL) async throws -> PosterResponse) {
+        self.generation = generation
+        self.permittedGeneration = Mutex(generation)
         self.maximumConcurrent = max(1, maximumConcurrent)
         self.maximumCacheBytes = max(0, maximumCacheBytes)
         self.maximumEntries = max(0, maximumEntries)
@@ -39,8 +44,11 @@ public actor PosterLoader {
     }
 
     /// Concurrent consumers of the same CDN URL share a download but cancel independently.
-    public func data(for poster: CatalogPoster, size: CatalogPoster.Size) async throws -> Data {
+    public func data(for poster: CatalogPoster, size: CatalogPoster.Size, generation expected: UUID? = nil) async throws -> Data {
         try Task.checkCancellation()
+        synchronizeGeneration()
+        // A task from an old consent window may reach the actor after a reset.
+        if let expected, expected != generation { throw CancellationError() }
         let url = poster.url(for: size)
         guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
               url.query == nil, url.fragment == nil,
@@ -69,21 +77,42 @@ public actor PosterLoader {
             Task { await self.cancel(consumer, for: url) }
         }
         try Task.checkCancellation()
-        guard generation == revision else { throw CancellationError() }
+        guard generation == revision, permits(revision) else { throw CancellationError() }
         return data
     }
 
     /// Drop bytes rejected by the image decoder. A late failure must not evict
     /// a newer response for the same URL or disturb any in-flight requests.
-    public func discard(_ data: Data, for poster: CatalogPoster, size: CatalogPoster.Size) {
+    public func discard(_ data: Data, for poster: CatalogPoster, size: CatalogPoster.Size, generation expected: UUID? = nil) {
+        if let expected, expected != generation { return }
         let url = poster.url(for: size)
         guard let index = cache.firstIndex(where: { $0.url == url && $0.data == data }) else { return }
         cacheBytes -= cache.remove(at: index).data.count
     }
 
-    /// Discard cached bytes and cancel every queued or active consumer, including shared loads.
+    /// Revoke the old consent synchronously, even if actor cleanup must wait.
+    /// A single actor keeps cancelled transports counted until they actually stop.
+    public nonisolated func replaceSession() -> UUID {
+        let next = UUID()
+        permittedGeneration.withLock { $0 = next }
+        Task { await self.synchronizeGeneration() }
+        return next
+    }
+
     public func clear() {
-        generation = UUID()
+        permittedGeneration.withLock { $0 = UUID() }
+        synchronizeGeneration()
+    }
+
+    private func permits(_ revision: UUID) -> Bool {
+        permittedGeneration.withLock { $0 == revision }
+    }
+
+    private func synchronizeGeneration() {
+        // Always read the latest value. Rapid toggles may schedule cleanup out of order.
+        let current = permittedGeneration.withLock { $0 }
+        guard generation != current else { return }
+        generation = current
         cache.removeAll()
         cacheBytes = 0
         queue.removeAll()
@@ -107,6 +136,7 @@ public actor PosterLoader {
     }
 
     private func startPending() {
+        let revision = generation
         while active < maximumConcurrent, !queue.isEmpty {
             let url = queue.removeFirst()
             guard let id = flights[url]?.id else { continue }
@@ -114,6 +144,7 @@ public actor PosterLoader {
             flights[url]?.task = Task {
                 do {
                     try Task.checkCancellation()
+                    guard permits(revision) else { throw CancellationError() }
                     let response = try await fetch(url)
                     try Task.checkCancellation()
                     finish(url, id: id, result: .success(try response.validatedData(for: url)))
@@ -127,6 +158,7 @@ public actor PosterLoader {
     private func finish(_ url: URL, id: UUID, result: Result<Data, any Error>) {
         // A cancelled transport still occupies its slot until it actually returns.
         active -= 1
+        synchronizeGeneration()
         defer { startPending() }
         guard flights[url]?.id == id, let flight = flights.removeValue(forKey: url) else { return }
         if case .success(let data) = result, maximumEntries > 0, data.count <= maximumCacheBytes {

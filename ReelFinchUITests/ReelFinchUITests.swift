@@ -92,6 +92,80 @@ final class ReelFinchUITests: XCTestCase {
         try source.assertContents()
     }
 
+    func testOccupiedSubtitleReturnsToItsVideoForCorrectionWithoutWriting() throws {
+        var source = try ImportFixture()
+        defer { source.remove() }
+        let attached = "Harbor.2021.1080p.en.srt"
+        let occupied = "North Pier (2024).en.srt"
+        try source.add([movie, attached, occupied])
+        let app = launch(session: source.session)
+        defer { app.terminate() }
+        loadFolder(source, in: app)
+        assertInclusion([movie: true, occupied: false], in: app)
+        editMovie(in: source, usingShortcut: true, app: app)
+
+        // Start on the unrelated subtitle so merely dismissing Review cannot pass.
+        selectFile(occupied, in: source, app: app)
+        clickReady(app.buttons["reviewChanges"])
+        require(NSPredicate(format: "enabled == NO"), on: app.buttons["renameFiles"])
+        require(exactText(source.root.appending(path: attached).path), on: element("reviewIssueSourcePath", in: app))
+        clickReady(app.buttons["Show in Workspace"].firstMatch)
+        XCTAssertTrue(element("reviewTable", in: app).waitForNonExistence(timeout: 5))
+        let comparison = element("workspaceComparison", in: app)
+        let videoPath = source.root.appending(path: movie).path
+        require(exactText(videoPath), on: comparison.staticTexts["currentComparisonPath"])
+        assertInclusion([movie: true, occupied: false], in: app)
+        try source.assertContents()
+
+        // Open the returned selection directly, without reselecting the video.
+        app.typeKey("e", modifierFlags: [.command, .option])
+        require(exactText(videoPath), on: element("manualSourcePath", in: app))
+        replaceDraft(app.textFields["manualTitle"], with: "South Pier")
+        clickReady(app.buttons["saveMetadata"])
+        require(exactText("South Pier (2024).mkv"), on: comparison.staticTexts["newComparisonName"])
+        clickReady(app.buttons["reviewChanges"])
+        try assertFrozenReview(in: source, expectedRenames: [
+            movie: "South Pier (2024).mkv", attached: "South Pier (2024).en.srt"
+        ], app: app)
+        clickReady(app.buttons["reviewBack"])
+        try source.assertContents()
+    }
+
+    func testExcludingOneMovieClearsBothWorkspaceConflictsWithoutReopeningReview() throws {
+        var source = try ImportFixture()
+        defer { source.remove() }
+        let peer = "Marina.2022.1080p.mkv"
+        try source.add([movie, peer])
+        let app = launch(session: source.session)
+        defer { app.terminate() }
+        loadFolder(source, in: app)
+        assertInclusion([movie: true, peer: true], in: app)
+        editMovie(in: source, usingShortcut: true, app: app)
+        require(NSPredicate(format: "enabled == YES"), on: app.buttons["rescanFolder"])
+        editMovie(in: source, named: peer, usingShortcut: true, app: app)
+
+        clickReady(app.buttons["reviewChanges"])
+        require(NSPredicate(format: "enabled == NO"), on: app.buttons["renameFiles"])
+        clickReady(app.buttons["reviewBack"])
+        XCTAssertTrue(element("reviewTable", in: app).waitForNonExistence(timeout: 5))
+
+        // Start with an empty Ready view so All Files cannot satisfy the Conflicts check.
+        let summary = element("libraryFilterSummary", in: app)
+        clickReady(element("filter-ready", in: app))
+        require(exactText("0 of 2 shown · 2 included"), on: summary)
+        clickReady(element("filter-conflicts", in: app))
+        assertInclusion([movie: true, peer: true], in: app)
+
+        clickReady(inclusionToggle(for: movie, in: app))
+        require(exactText("0 of 2 shown · 1 included"), on: summary)
+        clickReady(element("filter-ready", in: app))
+        assertInclusion([movie: false, peer: true], in: app)
+        selectFile(peer, in: source, app: app)
+        let proposal = element("workspaceComparison", in: app).staticTexts["newComparisonName"]
+        require(exactText("North Pier (2024).mkv"), on: proposal)
+        try source.assertContents()
+    }
+
     func testHistoryUndoKeepsAnotherActiveFolderAndItsExplicitExclusions() throws {
         var source = try ImportFixture()
         defer { source.remove() }
@@ -200,6 +274,54 @@ final class ReelFinchUITests: XCTestCase {
         try source.assertContents()
     }
 
+    func testFilenameIDFillsOnlyTheMovieSearchDraft() throws {
+        var source = try ImportFixture()
+        defer { source.remove() }
+        let film = "North.Pier.2024.{tmdb-42}.mkv"
+        let episode = "North.Pier.2024.S01E03.{tmdb-42}.mkv"
+        try source.add([film, episode])
+        let app = launch(session: source.session, argumentDefaults: ["-provider", "tmdb"])
+        defer { app.terminate() }
+        loadFolder(source, in: app)
+        assertInclusion([film: true, episode: true], in: app)
+        selectFile(film, in: source, app: app)
+        openMatch(for: film, in: app)
+
+        let fill = app.buttons["candidateUseFilenameID"]
+        let title = app.textFields["candidateSearch"]
+        let year = app.textFields["candidateYearSearch"]
+        let season = app.textFields["candidateSeason"]
+        let search = app.buttons["runCandidateSearch"]
+        require(exactText("North Pier"), on: title)
+        require(exactText("2024"), on: year)
+        require(NSPredicate(format: "enabled == NO"), on: search)
+        replaceDraft(title, with: "South Pier")
+        replaceDraft(year, with: "2022")
+        clickReady(fill)
+        require(exactText("42"), on: app.textFields["candidateRecordID"])
+        // Filling a hint is available even when this session has no TMDb token.
+        require(NSPredicate(format: "enabled == NO"), on: search)
+        require(NSPredicate(format: "enabled == NO"), on: app.buttons["useCandidate"])
+        XCTAssertFalse(app.buttons["stopCandidateSearch"].exists)
+        chooseLookup("Title", in: app)
+        require(exactText("South Pier"), on: title)
+        require(exactText("2022"), on: year)
+        XCTAssertTrue(fill.waitForExistence(timeout: 5))
+        chooseVideoKind("TV Series", in: app)
+        XCTAssertTrue(season.waitForExistence(timeout: 5))
+        XCTAssertTrue(fill.waitForNonExistence(timeout: 5))
+        closeMatch(in: app)
+        let proposal = element("workspaceComparison", in: app).staticTexts["newComparisonName"]
+        require(exactText("Choose a match or enter metadata"), on: proposal)
+
+        selectFile(episode, in: source, app: app)
+        openMatch(for: episode, in: app)
+        require(exactText("1"), on: season)
+        XCTAssertFalse(fill.exists)
+        closeMatch(in: app)
+        try source.assertContents()
+    }
+
     func testPosterOptInAndLocalPickerCancellationPreserveReviewedMovie() throws {
         var source = try ImportFixture()
         defer { source.remove() }
@@ -258,6 +380,8 @@ final class ReelFinchUITests: XCTestCase {
         loadFolder(source, in: app)
         editMovie(in: source, usingShortcut: true, app: app)
         selectFile(movie, in: source, app: app)
+        let includeID = inclusionToggle(for: movie, in: app).identifier
+        let rowID = includeID.dropFirst("include-".count)
         XCTAssertFalse(app.buttons["previewPoster"].exists, "Scanning must never auto-select neighboring artwork.")
         clickReady(app.buttons["chooseLocalPoster"])
         enterPath(artwork.path, prompt: "Preview", in: app)
@@ -269,18 +393,37 @@ final class ReelFinchUITests: XCTestCase {
         XCTAssertTrue(accept.waitForNonExistence(timeout: 5))
         let preview = app.buttons["previewPoster"]
         require(exactText("Local artwork"), on: preview)
+
+        // The rail thumbnail is decorative. Follow the same source button and
+        // inspect the selected file's larger preview through the inspector.
+        chooseSegment("Dual Rail", in: "libraryLayoutMode", app: app)
+        let railSource = element("bridgeSource-\(rowID)", in: app)
+        require(exactText(movie), on: railSource)
+        let currentPath = element("workspaceComparison", in: app).staticTexts["currentComparisonPath"]
+        let expectedPath = source.root.appending(path: movie).path
+        require(exactText(expectedPath), on: currentPath)
+        clickReady(railSource)
+        requireToggle(true, on: element("bridgeInclude-\(rowID)", in: app))
+        require(exactText("Local artwork"), on: preview)
         clickReady(preview)
         let rendered = element("renderedPosterPreview", in: app)
         XCTAssertTrue(rendered.waitForExistence(timeout: 10))
         XCTAssertGreaterThan(rendered.frame.width, 100)
         clickReady(app.buttons["closePosterPreview"])
         XCTAssertTrue(rendered.waitForNonExistence(timeout: 5))
+        chooseSegment("Table", in: "libraryLayoutMode", app: app)
+        XCTAssertEqual(inclusionToggle(for: movie, in: app).identifier, includeID)
+        require(exactText(expectedPath), on: currentPath)
         clickReady(app.buttons["reviewChanges"])
         try assertFrozenReview(in: source, app: app)
         clickReady(app.buttons["reviewBack"])
+        try source.assertContents()
         selectFile(movie, in: source, app: app)
         clickReady(app.buttons["removeLocalPoster"])
         XCTAssertTrue(preview.waitForNonExistence(timeout: 5))
+        clickReady(app.buttons["reviewChanges"])
+        try assertFrozenReview(in: source, app: app)
+        clickReady(app.buttons["reviewBack"])
         try source.assertContents()
     }
 
@@ -326,7 +469,11 @@ final class ReelFinchUITests: XCTestCase {
     }
 
     private func chooseVideoKind(_ title: String, in app: XCUIApplication) {
-        let picker = element("candidateVideoType", in: app)
+        chooseSegment(title, in: "candidateVideoType", app: app)
+    }
+
+    private func chooseSegment(_ title: String, in identifier: String, app: XCUIApplication) {
+        let picker = element(identifier, in: app)
         if picker.waitForExistence(timeout: 3) {
             let segment = picker.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
             if segment.exists {
@@ -442,15 +589,17 @@ final class ReelFinchUITests: XCTestCase {
         require(exactText(fixture.root.appending(path: name).path), on: current)
     }
 
-    private func editMovie(in source: ImportFixture, usingShortcut: Bool, app: XCUIApplication) {
-        selectFile(movie, in: source, app: app)
+    private func editMovie(in source: ImportFixture, named fileName: String? = nil,
+                           usingShortcut: Bool, app: XCUIApplication) {
+        let name = fileName ?? movie
+        selectFile(name, in: source, app: app)
         if usingShortcut {
             app.typeKey("e", modifierFlags: [.command, .option])
         } else {
             clickReady(app.menuBars.menuBarItems["Library"])
             clickReady(app.menuItems["Edit Metadata…"])
         }
-        let sourcePath = source.root.appending(path: movie).path
+        let sourcePath = source.root.appending(path: name).path
         for (id, value) in [("manualTitle", "North Pier"), ("manualYear", "2024")] {
             require(exactText(sourcePath), on: element("manualSourcePath", in: app))
             let field = app.textFields[id]
@@ -466,7 +615,9 @@ final class ReelFinchUITests: XCTestCase {
         require(exactText("North Pier (2024).mkv"), on: proposal)
     }
 
-    private func assertFrozenReview(in source: ImportFixture, undo: Bool = false, app: XCUIApplication) throws {
+    private func assertFrozenReview(in source: ImportFixture, undo: Bool = false,
+                                    expectedRenames: [String: String]? = nil, app: XCUIApplication) throws {
+        let renames = expectedRenames ?? self.renames
         require(NSPredicate(format: "enabled == YES"), on: app.buttons["renameFiles"])
         let table = element("reviewTable", in: app)
         XCTAssertTrue(table.waitForExistence(timeout: 10))

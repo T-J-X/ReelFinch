@@ -1,5 +1,5 @@
 # ReelFinch skill routes
 
-The maintained project catalog is [docs/SKILLS.md](docs/SKILLS.md). Start with [AGENTS.md](AGENTS.md), [the production-polish handover](docs/PRODUCTION_POLISH_HANDOVER.md) and the [project development skill](.agents/skills/reelfinch-development/SKILL.md). Use [parallel work](docs/PARALLEL_WORK.md) for orchestrator/worker roles and exclusive file ownership.
+Read [AGENTS.md](AGENTS.md), [the cloud handoff](docs/CLOUD_HANDOFF.md) and the [current task board](docs/POLISH_WORK_BOARD.md). Use [the project skill](.agents/skills/reelfinch-development/SKILL.md) and [the skill catalog](docs/SKILLS.md) for Swift, SwiftUI, concurrency and test guidance.
 
-The catalog records bundled skill provenance, current task routes and validation boundaries. Load only guidance relevant to the assigned packet; skill files do not grant extra tools or resume paused GUI testing.
+The catalog records what is bundled, which tools were available and what still needs a Mac. Recheck capabilities in each session. A skill cannot grant permissions.

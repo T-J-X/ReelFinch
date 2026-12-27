@@ -17,14 +17,31 @@ enum ArtworkSource: Hashable, Sendable {
     }
 }
 
+/// An action on a specific in-memory choice from one completed scan.
+/// Do not retain an image payload in the menu or treat a path as authority.
+struct UnlistedPoster: Identifiable, Sendable {
+    let id: UUID
+    let row: UUID
+    let path: String
+    let scan: UUID
+}
+
 struct LocalPosterChoice: Identifiable {
     let id = UUID()
-    let file: FileSnapshot
+    private(set) var file: FileSnapshot
     let image: CGImage
 
     func matches(_ current: FileSnapshot) -> Bool {
         current.id == file.id && current.rootID == file.rootID && current.kind == .video &&
             current.identity.matchesContent(file.identity, allowDeviceChange: true)
+    }
+
+    mutating func refreshLocation(_ current: FileSnapshot) -> Bool {
+        guard matches(current),
+              !file.relativeComponents.elementsEqual(current.relativeComponents, by: { $0.utf8.elementsEqual($1.utf8) })
+        else { return false }
+        file = current
+        return true
     }
 }
 
@@ -34,15 +51,19 @@ struct LocalPosterChoice: Identifiable {
 @MainActor @Observable
 final class WorkspaceArtwork {
     @ObservationIgnored private let worker = AppStorageWorker()
-    @ObservationIgnored private var loader = PosterLoader()
+    @ObservationIgnored private let loader: PosterLoader
     @ObservationIgnored private let decoded = NSCache<NSString, CGImage>()
     @ObservationIgnored private var decoding: [String: Task<CGImage, any Error>] = [:]
     private var reviewed: [UUID: ReviewedPoster] = [:]
+    @ObservationIgnored private var pendingReviews: [UUID: ReviewedPoster] = [:]
     private var local: [UUID: LocalPosterChoice] = [:]
     private var searches: [UUID: Set<CatalogPoster>] = [:]
-    private(set) var generation = UUID()
+    private(set) var generation: UUID
 
     init() {
+        let session = UUID()
+        generation = session
+        loader = PosterLoader(generation: session)
         decoded.countLimit = 64
         decoded.totalCostLimit = 16 * 1024 * 1024
     }
@@ -58,12 +79,33 @@ final class WorkspaceArtwork {
         return .online(poster, generation)
     }
 
-    func confirm(_ match: MetadataCandidate, for file: FileSnapshot, selection: MetadataSelection) {
+    func confirm(_ match: MetadataCandidate, for file: FileSnapshot, selection: MetadataSelection,
+                 deferredSession: UUID? = nil) {
+        let binding = ReviewedPoster(file: file, candidate: match, selection: selection)
         guard let poster = match.poster, searches[file.id]?.contains(poster) == true else {
             reviewed[file.id] = nil
+            // The user confirmed metadata with posters off. A reset during
+            // resolution invalidates even this undisplayed reference.
+            pendingReviews[file.id] = deferredSession == generation ? binding : nil
             return
         }
-        reviewed[file.id] = ReviewedPoster(file: file, candidate: match, selection: selection)
+        pendingReviews[file.id] = nil
+        reviewed[file.id] = binding
+    }
+
+    /// After opt-in, use current scan evidence. A partial scan can omit
+    /// rows that still need validation when the next snapshot arrives.
+    func activatePendingReviews(files: [UUID: FileSnapshot], metadata: [UUID: MetadataSelection],
+                                activeCatalog: ProviderID) {
+        for (id, binding) in pendingReviews {
+            guard let file = files[id] else { continue }
+            pendingReviews[id] = nil
+            guard let selection = metadata[id],
+                  binding.artwork(for: file, metadata: selection, activeCatalog: activeCatalog) != nil,
+                  reviewed[id]?.artwork(for: file, metadata: selection, activeCatalog: activeCatalog) == nil
+            else { continue }
+            reviewed[id] = binding
+        }
     }
 
     /// A user can opt in after confirming a movie. Reuse only the same
@@ -90,28 +132,38 @@ final class WorkspaceArtwork {
 
     func clearSearchResults() { searches.removeAll() }
 
+    /// A later shallow scan may omit a file moved in a prior scan.
+    /// Keep the removal menu's label current without replacing its image.
+    func observeLocalPaths(in batch: [FileSnapshot]) {
+        guard !local.isEmpty else { return }
+        for file in batch {
+            guard var choice = local[file.id], choice.refreshLocation(file) else { continue }
+            local[file.id] = choice
+        }
+    }
+
     func discard(_ id: UUID) {
         local[id] = nil
         reviewed[id] = nil
+        pendingReviews[id] = nil
         searches[id] = nil
     }
 
     func retainVisibleFiles(_ ids: Set<UUID>) {
         local = local.filter { ids.contains($0.key) }
         reviewed = reviewed.filter { ids.contains($0.key) }
+        pendingReviews = pendingReviews.filter { ids.contains($0.key) }
         searches = searches.filter { ids.contains($0.key) }
     }
 
     func clearOnline() {
-        generation = UUID()
+        generation = loader.replaceSession()
         searches.removeAll()
         reviewed.removeAll()
+        pendingReviews.removeAll()
         for task in decoding.values { task.cancel() }
         decoding.removeAll()
         decoded.removeAllObjects()
-        let previous = loader
-        loader = PosterLoader()
-        Task { await previous.clear() }
     }
 
     func reset() {
@@ -121,11 +173,29 @@ final class WorkspaceArtwork {
 
     func removeLocal(for row: UUID) { local[row] = nil }
 
+    var atLocalLimit: Bool { local.count >= 16 }
+
+    func unlistedPosters(files: [UUID: FileSnapshot], scan: UUID) -> [UnlistedPoster] {
+        guard atLocalLimit else { return [] }
+        return local.compactMap { row, choice -> UnlistedPoster? in
+            guard files[row] == nil else { return nil }
+            return UnlistedPoster(id: choice.id, row: row, path: choice.file.relativePath, scan: scan)
+        }.sorted {
+            if $0.path.utf8.elementsEqual($1.path.utf8) { return $0.id.uuidString < $1.id.uuidString }
+            return $0.path.utf8.lexicographicallyPrecedes($1.path.utf8)
+        }
+    }
+
+    func removeUnlistedPoster(_ choice: UnlistedPoster) {
+        guard local[choice.row]?.id == choice.id else { return }
+        local[choice.row] = nil
+    }
+
     func save(_ choice: LocalPosterChoice, for file: FileSnapshot) throws {
         guard choice.matches(file) else { throw CancellationError() }
         // Bound retained local images even during a very large import. Never
         // silently replace a prior choice when the user reaches the limit.
-        guard local[file.id] != nil || local.count < 16 else {
+        guard local[file.id] != nil || !atLocalLimit else {
             throw AppModelError.message(String(localized: "You can keep up to 16 local posters in this workspace. Remove a local poster before adding another."))
         }
         local[file.id] = choice
@@ -149,8 +219,7 @@ final class WorkspaceArtwork {
             let pixels = size == .thumbnail ? 185 : 720
             let key = "\(pixels)|\(poster.url(for: size).absoluteString)"
             if let image = decoded.object(forKey: key as NSString) { return image }
-            let currentLoader = loader
-            let data = try await currentLoader.data(for: poster, size: size)
+            let data = try await loader.data(for: poster, size: size, generation: session)
             try Task.checkCancellation()
             guard session == generation else { throw CancellationError() }
             if let image = decoded.object(forKey: key as NSString) { return image }
@@ -163,7 +232,7 @@ final class WorkspaceArtwork {
                 guard session == generation else { throw CancellationError() }
                 return image
             }
-            let task = Task { [worker] in
+            let task = Task { [worker, loader] in
                 do {
                     return try await worker.runCancellable { flag in
                         if flag.isCancelled { throw CancellationError() }
@@ -171,7 +240,7 @@ final class WorkspaceArtwork {
                     }
                 } catch is CancellationError { throw CancellationError() }
                 catch {
-                    await currentLoader.discard(data, for: poster, size: size)
+                    await loader.discard(data, for: poster, size: size, generation: session)
                     throw error
                 }
             }

@@ -26,7 +26,7 @@ public struct TVDBProvider: MetadataProvider {
         if let year = query.year { parameters.append(.init(name: "year", value: String(year))) }
         // The search `language` parameter filters original language; it is not a title-translation preference.
         let payload = try await session.get("/search", query: parameters, ttl: policy.searchTTL)
-        return try await payload.validated(by: session.client) {
+        return try await payload.validatedCandidates(by: session.client) {
             let result = try decodeProvider(Envelope<[SearchRecord]>.self, from: payload)
             return try result.data.map { record in
                 guard record.type == (movie ? "movie" : "series"), let title = nonempty(record.translations?[lang]) ?? nonempty(record.name),
@@ -47,7 +47,7 @@ public struct TVDBProvider: MetadataProvider {
     }
 
     private func detail(id: String, movie: Bool, language: String) async throws
-        -> (candidate: MetadataCandidate, record: Record, translationLanguage: String) {
+        -> (candidate: MetadataCandidate, record: Record, translationLanguage: String, responseID: UUID) {
         let id = try canonicalRecordID(id)
         let lang = try tvdbLanguage(language)
         let entity = movie ? "movies" : "series"
@@ -60,14 +60,13 @@ public struct TVDBProvider: MetadataProvider {
         }
         let translation = try await translated(entity: entity, id: id, language: lang)
         let translatedTitle = nonempty(translation?.name)
-        let year = catalogYear(movie ? record.year ?? record.first_release?.date : record.firstAired ?? record.year)
         let candidate = MetadataCandidate(identity: CatalogIdentity(provider: identity, kind: movie ? .movie : .series, recordID: id),
-                                          title: translatedTitle ?? sourceTitle, originalTitle: sourceTitle, year: year,
+                                          title: translatedTitle ?? sourceTitle, originalTitle: sourceTitle, year: record.releaseYear(movie: movie),
                                           overview: nonempty(translation?.overview) ?? record.overview,
                                           language: language, retrievedAt: payload.fetchedAt,
                                           actualTitleLanguage: translatedTitle == nil ? record.originalLanguage : lang,
                                           catalogURL: catalogURL(id: id, movie: movie), poster: record.poster)
-        return (candidate, record, lang)
+        return (candidate, record, lang, payload.responseID)
     }
 
     public func resolve(_ candidate: MetadataCandidate, season: Int? = nil, episodeNumbers: [Int] = [],
@@ -79,32 +78,51 @@ public struct TVDBProvider: MetadataProvider {
             throw ProviderError.invalidRequest
         }
         let season = kind == .movie ? nil : try validateEpisodes(season: season, numbers: episodeNumbers, order: order)
-        let (resolved, record, lang) = try await detail(id: id, movie: kind == .movie, language: language)
+        let (resolved, record, lang, detailID) = try await detail(id: id, movie: kind == .movie, language: language)
         guard let season else {
             return MetadataSelection(kind: .movie, title: resolved.title, year: resolved.year, language: language,
                                      provenance: .catalog(identity: resolved.identity, retrievedAt: resolved.retrievedAt), confirmed: false,
                                      actualTitleLanguage: resolved.actualTitleLanguage, catalogURL: resolved.catalogURL)
         }
         let typePayload = try await session.get("/seasons/types", ttl: policy.detailTTL)
-        let types = try await typePayload.validated(by: session.client) {
+        let official = try await typePayload.validated(by: session.client) {
             let types = try decodeProvider(Envelope<[SeasonType]>.self, from: typePayload).data
-            return types
+            // The default order is not necessarily aired. Use the provider's
+            // current type ID and reject contradictory names or aliases.
+            let aired = types.filter { $0.type == "official" }
+            guard let entry = aired.first else { throw ProviderError.unsupportedOrder }
+            guard aired.count == 1, entry.id > 0, !types.contains(where: { $0.id == entry.id && $0.type != entry.type })
+            else { throw ProviderError.malformedResponse }
+            return entry
         }
-        // `default` is deliberately never equated to aired order.
-        guard types.contains(where: { $0.type == "official" }) else { throw ProviderError.unsupportedOrder }
-        if let seasons = record.seasons, !seasons.contains(where: { $0.number == season && $0.type.type == "official" }) {
-            throw ProviderError.missingEpisode
-        }
-        let (records, fetchedAt) = try await seasonEpisodes(id: id, season: season)
-        var episodes: [EpisodeMetadata] = []
-        for number in episodeNumbers.sorted() {
-            try Task.checkCancellation()
-            let matches = records.filter { $0.seasonNumber == season && $0.number == number }
-            guard matches.count == 1, let episode = matches.first, episode.id > 0, episode.seriesId == record.id else {
+        try Task.checkCancellation()
+        if let seasons = record.seasons {
+            let aired = seasons.filter { $0.number == season && ($0.type.id == official.id || $0.type.type == official.type) }
+            guard let entry = aired.first else {
+                await session.client.discard(responseIDs: [detailID])
+                try Task.checkCancellation()
                 throw ProviderError.missingEpisode
             }
+            guard aired.count == 1, entry.type.id == official.id, entry.type.type == official.type else {
+                await session.client.discard(responseIDs: [detailID, typePayload.responseID])
+                throw ProviderError.malformedResponse
+            }
+        }
+        let (records, fetchedAt, pageIDs) = try await seasonEpisodes(id: id, season: season)
+        try Task.checkCancellation()
+        let requested = episodeNumbers.sorted().compactMap { records[$0] }
+        guard requested.count == episodeNumbers.count else {
+            // The missing number could appear on any page. Retry with one fresh
+            // season, including a previously empty final page, on the next request.
+            await session.client.discard(responseIDs: pageIDs)
+            try Task.checkCancellation()
+            throw ProviderError.missingEpisode
+        }
+        var episodes: [EpisodeMetadata] = []
+        for episode in requested {
+            try Task.checkCancellation()
             let translation = try await translated(entity: "episodes", id: String(episode.id), language: lang)
-            episodes.append(EpisodeMetadata(number: number, title: nonempty(translation?.name) ?? nonempty(episode.name), id: String(episode.id),
+            episodes.append(EpisodeMetadata(number: episode.number, title: nonempty(translation?.name) ?? nonempty(episode.name), id: String(episode.id),
                                             actualTitleLanguage: nonempty(translation?.name) == nil ? nil : lang))
         }
         let identity = CatalogIdentity(provider: .tvdb, kind: .episode, recordID: id, seriesID: id,
@@ -121,14 +139,14 @@ public struct TVDBProvider: MetadataProvider {
         guard externalID.hasPrefix("tt"), externalID.dropFirst(2).count >= 5 else { throw ProviderError.invalidRequest }
         _ = try numericID(String(externalID.dropFirst(2)))
         let payload = try await session.get("/search/remoteid/\(externalID)", ttl: policy.detailTTL)
-        return try await payload.validated(by: session.client) {
+        return try await payload.validatedCandidates(by: session.client) {
             let results = try decodeProvider(Envelope<[RemoteResult]>.self, from: payload).data
             return try results.compactMap { value in
                 guard let record = kind == .movie ? value.movie : value.series else { return nil }
                 guard record.id > 0, record.type == nil || record.type == (kind == .movie ? "movie" : "series"),
                       let title = nonempty(record.name) else { throw ProviderError.malformedResponse }
                 return MetadataCandidate(identity: CatalogIdentity(provider: .tvdb, kind: kind == .movie ? .movie : .series, recordID: String(record.id)),
-                                         title: title, year: catalogYear(record.year ?? record.firstAired), language: language,
+                                         title: title, year: record.releaseYear(movie: kind == .movie), language: language,
                                          retrievedAt: payload.fetchedAt, actualTitleLanguage: record.originalLanguage,
                                          catalogURL: catalogURL(id: String(record.id), movie: kind == .movie), poster: record.poster)
             }
@@ -138,11 +156,13 @@ public struct TVDBProvider: MetadataProvider {
     public func invalidate() async { await session.invalidate() }
     public func clearCache() async { await session.clearCache() }
 
-    private func seasonEpisodes(id: String, season: Int) async throws -> ([Episode], Date) {
-        var records: [Episode] = []
-        var identifiers: Set<Int> = []
+    private func seasonEpisodes(id: String, season: Int) async throws -> ([Int: Episode], Date, Set<UUID>) {
+        var records: [Int: Episode] = [:]
+        var pageByID: [Int: UUID] = [:]
+        var pageIDs: Set<UUID> = []
         var fetchedAt = Date.distantPast
-        for page in 0..<max(1, policy.maximumEpisodePages) {
+        let limit = max(1, policy.maximumEpisodePages)
+        for page in 0..<limit {
             try Task.checkCancellation()
             let payload = try await session.get("/series/\(id)/episodes/official",
                                                 query: [.init(name: "page", value: String(page)), .init(name: "season", value: String(season))],
@@ -161,19 +181,36 @@ public struct TVDBProvider: MetadataProvider {
                 }
                 return result
             }
+            // An ID and a number can contradict different pages. Inspect every
+            // row before failing so the next attempt replaces all implicated pages.
+            var conflicts: Set<UUID> = []
             for episode in result.data.episodes {
-                guard identifiers.insert(episode.id).inserted else {
-                    await session.client.discard(payload)
-                    throw ProviderError.malformedResponse
+                try Task.checkCancellation()
+                guard episode.id > 0, episode.seriesId == result.data.series.id, episode.seasonNumber == season else {
+                    conflicts.insert(payload.responseID)
+                    continue
                 }
-                records.append(episode)
+                if let prior = pageByID[episode.id] { conflicts.insert(prior) }
+                if let prior = records[episode.number], let source = pageByID[prior.id] {
+                    conflicts.insert(source)
+                }
+                guard conflicts.isEmpty else { continue }
+                pageByID[episode.id] = payload.responseID
+                records[episode.number] = episode
             }
+            if !conflicts.isEmpty {
+                conflicts.insert(payload.responseID)
+                await session.client.discard(responseIDs: conflicts)
+                throw ProviderError.malformedResponse
+            }
+            pageIDs.insert(payload.responseID)
             if let links = result.links {
-                if links.next == nil { return (records, fetchedAt) }
+                if links.next == nil { return (records, fetchedAt, pageIDs) }
             } else if result.data.episodes.isEmpty {
                 // Some v4 responses omit Links. Only an empty page without a continuation proves completion.
-                return (records, fetchedAt)
+                return (records, fetchedAt, pageIDs)
             }
+            if page + 1 == limit { await session.client.discard(payload) }
         }
         throw ProviderError.malformedResponse
     }
@@ -212,6 +249,10 @@ public struct TVDBProvider: MetadataProvider {
         let seasons: [Season]?; let first_release: Release?
         let image: ArtworkReference?
         var poster: CatalogPoster? { CatalogPoster(tvdbImage: image?.value) }
+        func releaseYear(movie: Bool) -> Int? {
+            if movie { return catalogYear(year) ?? catalogYear(first_release?.date) }
+            return catalogYear(firstAired) ?? catalogYear(year)
+        }
     }
     // Search and detail artwork is optional, even if an individual field has the wrong JSON type.
     private struct ArtworkReference: Decodable {
@@ -236,7 +277,8 @@ private actor TVDBSession {
     private let tokenStore: (any ProviderTokenStore)?
     nonisolated let client: ProviderClient
     private var token: String?
-    private var loginTask: Task<Void, Never>?
+    private var loginTask: (id: UUID, task: Task<Void, Never>)?
+    private var savingToken = false
     private var loginConsumers: [UUID: CheckedContinuation<String, any Error>] = [:]
     private var invalidated = false
 
@@ -264,7 +306,7 @@ private actor TVDBSession {
 
     func invalidate() async {
         invalidated = true
-        let pending = loginTask
+        let pending = loginTask?.task
         pending?.cancel()
         await client.invalidate()
         await pending?.value
@@ -288,20 +330,29 @@ private actor TVDBSession {
             try await withCheckedThrowingContinuation { continuation in
                 loginConsumers[id] = continuation
                 if loginTask == nil {
-                    loginTask = Task {
-                        do { self.finishLogin(.success(try await self.login(refresh: refresh))) }
-                        catch { self.finishLogin(.failure(error)) }
+                    let task = Task {
+                        do { self.finishLogin(.success(try await self.login(refresh: refresh)), id: id) }
+                        catch { self.finishLogin(.failure(error), id: id) }
                     }
+                    loginTask = (id, task)
                 }
             }
         } onCancel: { Task { await self.cancelLoginConsumer(id) } }
     }
 
     private func cancelLoginConsumer(_ id: UUID) {
-        loginConsumers.removeValue(forKey: id)?.resume(throwing: CancellationError())
+        guard let consumer = loginConsumers.removeValue(forKey: id) else { return }
+        // Keep an already-started store write tracked through invalidation.
+        if loginConsumers.isEmpty, !savingToken {
+            loginTask?.task.cancel()
+            loginTask = nil
+        }
+        consumer.resume(throwing: CancellationError())
     }
 
-    private func finishLogin(_ result: Result<String, any Error>) {
+    private func finishLogin(_ result: Result<String, any Error>, id: UUID) {
+        // A cancelled store read can finish after a replacement login starts.
+        guard loginTask?.id == id else { return }
         loginTask = nil
         let result: Result<String, any Error> = invalidated ? .failure(ProviderError.invalidated) : result
         if case .success(let value) = result { token = value }
@@ -311,6 +362,7 @@ private actor TVDBSession {
     }
 
     private func login(refresh: Bool) async throws -> String {
+        try Task.checkCancellation()
         if !refresh, let stored = try await tokenStore?.loadToken(), !stored.isEmpty {
             guard !invalidated else { throw ProviderError.invalidated }
             return stored
@@ -323,6 +375,8 @@ private actor TVDBSession {
         guard !value.isEmpty else { throw ProviderError.malformedResponse }
         guard !invalidated else { throw ProviderError.invalidated }
         try Task.checkCancellation()
+        savingToken = true
+        defer { savingToken = false }
         try await tokenStore?.saveToken(value)
         guard !invalidated else { throw ProviderError.invalidated }
         return value

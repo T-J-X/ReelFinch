@@ -24,22 +24,29 @@ public enum ReadOnlyNamePreview {
                             destinationOccupants: [DestinationOccupant] = [],
                             plannedDirectories: [PlannedDirectory] = [],
                             rootDirectoryNames: [UUID: String] = [:]) -> [ReadOnlyNamePreviewRow] {
+        make(files: files, selections: selections, selectedIDs: selectedIDs, policy: policy, rootIdentity: rootIdentity,
+             destinations: destinations, additionalRoots: additionalRoots, destinationOccupants: destinationOccupants,
+             plannedDirectories: plannedDirectories, rootDirectoryNames: rootDirectoryNames, checkCancellation: {})
+    }
+
+    /// A cancelled comparison never returns partial rows. This check is
+    /// synchronous because the calling worker may be a dispatch queue.
+    public static func make(files: [FileSnapshot], selections: [UUID: MetadataSelection],
+                            selectedIDs: Set<UUID>, policy: NamingPolicy, rootIdentity: FileIdentity? = nil,
+                            destinations: [UUID: RenameDestination] = [:], additionalRoots: [RenameRoot] = [],
+                            destinationOccupants: [DestinationOccupant] = [],
+                            plannedDirectories: [PlannedDirectory] = [],
+                            rootDirectoryNames: [UUID: String] = [:],
+                            checkCancellation: () throws -> Void) rethrows -> [ReadOnlyNamePreviewRow] {
+        try checkCancellation()
         guard let rootID = files.first?.rootID else { return [] }
         var byID: [UUID: FileSnapshot] = [:]
         for file in files { byID[file.id] = file }
 
-        var includedIDs = selectedIDs
-        var parentIDs: [UUID: UUID] = [:]
-        for group in SidecarAssociator.groups(in: files) where selectedIDs.contains(group.primaryID) {
-            for companion in group.sidecars {
-                includedIDs.insert(companion.fileID)
-                parentIDs[companion.fileID] = group.primaryID
-            }
-        }
-
         var renderSelections = selections
         var hintIDs: Set<UUID> = []
         for file in byID.values where selectedIDs.contains(file.id) && file.kind != .sidecar {
+            try checkCancellation()
             guard selections[file.id] == nil else { continue }
             let parsed = FilenameParser.parse(file.leafName)
             // This private rendering input never leaves this method. Actual selections remain
@@ -55,27 +62,44 @@ public enum ReadOnlyNamePreview {
 
         // Keep the full inventory so excluded occupants and ambiguous companions remain visible
         // to the same collision and association rules used by the real review.
-        let comparison = RenamePlanner.plan(rootID: rootID, rootIdentity: rootIdentity, generation: UUID(), files: files,
-                                            selections: renderSelections, selectedIDs: selectedIDs, policy: policy,
-                                            destinations: destinations, additionalRoots: additionalRoots,
-                                            destinationOccupants: destinationOccupants, plannedDirectories: plannedDirectories,
-                                            rootDirectoryNames: rootDirectoryNames)
+        let comparison = try RenamePlanner.evaluate(rootID: rootID, rootIdentity: rootIdentity, files: files,
+            selections: renderSelections, selectedIDs: selectedIDs, policy: policy, destinations: destinations,
+            additionalRoots: additionalRoots, destinationOccupants: destinationOccupants,
+            plannedDirectories: plannedDirectories, rootDirectoryNames: rootDirectoryNames,
+            checkCancellation: checkCancellation)
+        try checkCancellation()
+        var includedIDs = selectedIDs
+        var parentIDs: [UUID: UUID] = [:]
+        for group in comparison.groups where selectedIDs.contains(group.primaryID) {
+            for companion in group.sidecars {
+                includedIDs.insert(companion.fileID)
+                parentIDs[companion.fileID] = group.primaryID
+            }
+        }
         var proposedEntries: [UUID: RenameEntry] = [:]
         for entry in comparison.entries { proposedEntries[entry.source.id] = entry }
         var fileIssues: [UUID: [String]] = [:]
+        var companionIssues: [UUID: [String]] = [:]
         var sharedIssues: [String] = []
         for issue in comparison.issues {
-            if let id = issue.fileID { fileIssues[id, default: []].append(issue.message) }
-            else { sharedIssues.append(issue.message) }
+            if let id = issue.fileID {
+                fileIssues[id, default: []].append(issue.message)
+                if let parent = parentIDs[id] { companionIssues[parent, default: []].append(issue.message) }
+            } else { sharedIssues.append(issue.message) }
         }
 
+        try checkCancellation()
         let included = byID.values.filter { includedIDs.contains($0.id) }.sorted {
             if $0.relativePath.utf8.elementsEqual($1.relativePath.utf8) { return $0.id.uuidString < $1.id.uuidString }
             return $0.relativePath.utf8.lexicographicallyPrecedes($1.relativePath.utf8)
         }
-        return included.map { file in
+        return try included.map { file in
+            try checkCancellation()
             let parentID = parentIDs[file.id] ?? file.id
             var issues = sharedIssues + (fileIssues[file.id] ?? [])
+            // The primary is actionable. Do not copy a blocked sibling's
+            // filename issue onto an otherwise valid subtitle.
+            issues += companionIssues[file.id] ?? []
             if parentID != file.id { issues += fileIssues[parentID] ?? [] }
             var seen: Set<String> = []
             issues = issues.filter { seen.insert($0).inserted }

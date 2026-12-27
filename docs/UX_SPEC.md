@@ -1,18 +1,14 @@
 # ReelFinch — Native macOS experience
 
-> Scope update: the user subsequently authorised audio/music renaming with MusicBrainz and iTunes, drag-and-drop files, and Plex/Jellyfin naming presets. See [SCOPE_UPDATES.md](SCOPE_UPDATES.md). Original exclusions of music below are superseded; tag editing, server integration and folder moves remain outside this extension. Actual implementation evidence is recorded in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
-
-Status: original UI specification, with the app and music/import/naming extensions now implemented. Read [POLISH_HANDOFF.md](POLISH_HANDOFF.md) for the current three-media polish direction and [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for evidence. Older single-provider/video-only descriptions below are superseded by [SCOPE_UPDATES.md](SCOPE_UPDATES.md). Requirements here are not proof that every described interaction has passed validation. Preserve the user instruction pausing GUI testing.
+The [cloud handoff](CLOUD_HANDOFF.md) and [current evidence](IMPLEMENTATION_STATUS.md) distinguish implemented source from Mac acceptance. The original design below also records historical release scope.
 
 ## Product promise
 
 **Choose a folder. Find the right titles. Review every change. Rename with a way back.**
 
-ReelFinch is a normal macOS application with a Dock icon and a resizable main window. Its first version handles movie and television video filenames, including clearly associated subtitle sidecars. It leaves file contents and folder structure intact. It supports multiple metadata providers behind one consistent matching and preview experience.
+ReelFinch is a resizable macOS Dock application for movie, episode and music filenames. The matching and comparison workflow supports manual entry without credentials or a network connection. TMDb and TheTVDB use the owner's configured accounts subject to provider terms.
 
-The user selected Movies and TV with both TMDb and TheTVDB in the first release. Each integration must respect its current credential and licensing requirements. Manual matching and filename templates remain useful without credentials or an internet connection. AI naming providers belong to a later extension; no nonfunctional AI control appears in the initial product.
-
-The default task is renaming files within their existing parent directories. Moving libraries into new folder layouts, downloading artwork into a library, transcoding, deleting duplicates, music tagging, and photo management are outside the first version.
+Rename in place by default. An explicit same-volume destination can include reviewed new folders. Never write artwork or embedded tags, transcode media or delete duplicates.
 
 ## Design direction
 
@@ -21,7 +17,7 @@ Use the visual density and clarity of Finder, with the calm review workflow of a
 - Standard system type, semantic colours, native selection, system spacing, SF Symbols, and standard toolbar materials.
 - Restrained teal accent from the ReelFinch icon; no accent tint on every surface.
 - Current and proposed filenames stay legible. Use selectable text and a monospaced treatment for filename details; do not use a monospaced font for the entire interface.
-- The inspector and candidate chooser use text metadata in the first release. Poster fetching is a future, separately opted-in feature.
+- Keep identity, title and year usable without an image. With consent, show provider thumbnails in Choose Match, the table, Dual Rail and the inspector where a matching record exists. Preview a local choice before using it. See [artwork behavior](CATALOG_ARTWORK.md).
 - System chrome adapts to newer macOS releases. No custom Liquid Glass layers or bespoke animations are required. Any later custom effect must be availability gated and preserve the macOS 15.7 baseline.
 - Use honest status text such as “Ready”, “Needs review”, and “Name conflict”; confidence is never communicated by colour alone.
 

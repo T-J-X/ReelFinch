@@ -164,6 +164,61 @@ struct PosterLoaderTests {
         #expect(await loader.consumerCount == 0)
     }
 
+    @Test func consentChangesShareSlotsUntilRetiredTransfersStop() async throws {
+        let posters = try (1...6).map { try #require(CatalogPoster(tmdbPath: "/fixture\($0).jpg")) }
+        let fixture = PosterFixture(blocked: true)
+        let first = UUID()
+        let loader = PosterLoader(generation: first) { await fixture.fetch($0) }
+        let retired = posters.prefix(3).map { poster in
+            Task { try await loader.data(for: poster, size: .thumbnail, generation: first) }
+        }
+        do {
+            try await waitForPosterState { await fixture.urls.count == 3 }
+            let queued = Task { try await loader.data(for: posters[0], size: .preview, generation: first) }
+            try await waitForPosterState { await loader.consumerCount == 4 }
+            let current = loader.replaceSession()
+            await #expect(throws: CancellationError.self) { try await queued.value }
+            let fresh = posters.suffix(3).map { poster in
+                Task { try await loader.data(for: poster, size: .thumbnail, generation: current) }
+            }
+            try await waitForPosterState { await loader.consumerCount == fresh.count }
+            #expect(await fixture.urls.count == 3)
+            await fixture.release()
+            for request in retired { await #expect(throws: CancellationError.self) { try await request.value } }
+            for request in fresh { _ = try await request.value }
+        } catch {
+            await fixture.release()
+            await loader.clear()
+            throw error
+        }
+        #expect(await fixture.peak == 3)
+        #expect(await fixture.cancelled == 3)
+        #expect(await fixture.urls.count == 6)
+        #expect(await loader.consumerCount == 0)
+    }
+
+    @Test func staleSessionCannotStartWorkReadANewHitOrDiscardIdenticalBytes() async throws {
+        let poster = try #require(CatalogPoster(tmdbPath: "/fixture42.jpg"))
+        let stale = UUID()
+        let fixture = PosterFixture()
+        let loader = PosterLoader(generation: stale) { await fixture.fetch($0) }
+        let intermediate = loader.replaceSession()
+        let current = loader.replaceSession()
+        await #expect(throws: CancellationError.self) {
+            try await loader.data(for: poster, size: .preview, generation: intermediate)
+        }
+        await #expect(throws: CancellationError.self) {
+            try await loader.data(for: poster, size: .preview, generation: stale)
+        }
+        let data = try await loader.data(for: poster, size: .thumbnail, generation: current)
+        await #expect(throws: CancellationError.self) {
+            try await loader.data(for: poster, size: .thumbnail, generation: stale)
+        }
+        await loader.discard(data, for: poster, size: .thumbnail, generation: stale)
+        #expect(try await loader.data(for: poster, size: .thumbnail, generation: current) == data)
+        #expect(await fixture.urls == [poster.url(for: .thumbnail)])
+    }
+
     @Test func sharedTransferSurvivesOneConsumerCancelling() async throws {
         let poster = try #require(CatalogPoster(tvdbImage: "https://artworks.thetvdb.com/banners/series/42/posters/fixture42.jpg"))
         let fixture = PosterFixture(blocked: true)

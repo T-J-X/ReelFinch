@@ -31,6 +31,40 @@ struct LibraryOrganizationTests {
         #expect(result.requestedPaths.values.first == ["Example Series (2022)", "Season 03"])
     }
 
+    @Test func categoryNamesNeedEvidenceBeforeTheyCanStandForShowsOrArtists() {
+        func show(_ title: String) -> MetadataSelection {
+            .init(kind: .episode, title: title, year: 2022, season: 1, episodes: [.init(number: 2)])
+        }
+        let track = MetadataSelection(kind: .music, title: "Track", music: .init(album: "Record", albumArtist: "Movies"))
+        for item in [show("Movies"), track] {
+            let blocked = organize(item, context: ["Media", "Movies"])
+            #expect(blocked.requestedPaths.isEmpty)
+            #expect(blocked.issues.map(\.code) == ["libraryOrganization"])
+        }
+        let tv = organize(show("TV"), context: ["Media", "TV"])
+        #expect(tv.requestedPaths.values.first == ["TV (2022)", "Season 01"])
+        #expect(organize(track, context: ["Music", "Movies"]).requestedPaths.values.first == ["Record"])
+        #expect(organize(show("Movies"), context: ["TV", "Movies"]).requestedPaths.values.first == ["Season 01"])
+        #expect(organize(show("Movies"), context: ["TV", "Movies", "Season 01"]).requestedPaths.values.first == [])
+        let series = organize(show("Movies"), context: ["Media", "Movies"], directories: [directory([], names: ["Season 1"])])
+        #expect(series.requestedPaths.values.first == ["Season 1"])
+    }
+
+    @Test func namesakeArtistsAndSeriesStillRequireTheMatchingLibrary() {
+        let track = MetadataSelection(kind: .music, title: "Track", music: .init(album: "Season 01", albumArtist: "TV"))
+        let namesake = MetadataSelection(kind: .music, title: "Track", music: .init(album: "Record", albumArtist: "Music"))
+        let series = MetadataSelection(kind: .episode, title: "Music", year: 2022, season: 1, episodes: [.init(number: 2)])
+        #expect(organize(namesake, context: ["Media", "Music"]).requestedPaths.values.first == ["Music", "Record"])
+        #expect(organize(namesake, context: ["Music", "Music"]).requestedPaths.values.first == ["Record"])
+        #expect(organize(namesake, context: ["Music", "Music", "Record"]).requestedPaths.values.first == [])
+        #expect(organize(track, context: ["Media", "TV"]).requestedPaths.isEmpty)
+        #expect(organize(track, context: ["Music", "TV"]).requestedPaths.values.first == ["Season 01"])
+        #expect(organize(track, context: ["Music", "TV", "Season 01"]).requestedPaths.values.first == [])
+        #expect(organize(track, context: ["TV", "TV", "Season 01"]).requestedPaths.isEmpty)
+        #expect(organize(series, context: ["Media", "Music"]).requestedPaths.isEmpty)
+        #expect(organize(series, context: ["TV", "Music", "Season 01"]).requestedPaths.values.first == [])
+    }
+
     @Test(arguments: [false, true])
     func `Matching selected series and season contexts do not duplicate hierarchy`(seasonRoot: Bool) {
         var context = ["Media", "TV", "Example Series (2022)"]
@@ -209,17 +243,145 @@ struct LibraryOrganizationTests {
         #expect(ambiguous.issues.map(\.code) == ["libraryOrganization"])
     }
 
+    @Test func labeledMediaAndCompanionsAreNotConflictingTitleFolders() {
+        let names = ["Film (2020) [tmdbid-42].mkv", "Film (2020) {tmdb-42}.en.srt", "Film (2020) (tvdb-1).nfo",
+                     "Film (2020) {tmdb-99.MkV", "Film (2020) [tmdbid-42.en.forced.SRT"]
+        let movie = MetadataSelection(kind: .movie, title: "Film", year: 2020)
+        let result = organize(movie, context: ["Movies"], directories: [directory([], names: names)])
+        #expect(result.issues.isEmpty && result.requestedPaths.values.first == ["Film (2020)"])
+        let conflicting = directory([], names: names + ["Film (2020) [tmdbid-42]"])
+        #expect(organize(movie, context: ["Movies"], directories: [conflicting]).requestedPaths.isEmpty)
+    }
+
+    @Test func onlyKnownDirectoriesCanSupplyFolderEvidence() throws {
+        let movie = MetadataSelection(kind: .movie, title: "Café", year: 2020,
+            provenance: .catalog(identity: .init(provider: .tmdb, kind: .movie, recordID: "42"), retrievedAt: .distantPast))
+        let folder = "Cafe\u{301} (2020) {tmdb-42}"
+        let damaged = "Café (2020) [tmdbid-99.mkv"
+        let names = [folder, "Café (2020) {tmdb-42}", damaged]
+        func plan(_ directories: [String]) -> LibraryOrganizationPlan {
+            let inventory = LibraryDirectorySnapshot(destination: directory([], names: []).destination,
+                occupantNames: names, directoryNames: Set(directories.map { Data($0.utf8) }))
+            return organize(movie, context: ["Movies"], directories: [inventory])
+        }
+        let exact = try #require(plan([folder]).requestedPaths.values.first?.last)
+        #expect(exact.utf8.elementsEqual(folder.utf8))
+        #expect(plan([]).requestedPaths.values.first == ["Café (2020)"])
+        #expect(plan([damaged]).requestedPaths.isEmpty)
+    }
+
     @Test(arguments: ["Example Series (2022) {tvdb-99}", "Example Series (2022) [tmdbid-42]",
+                      "Example Series (2022) {tvdb-99", "Example Series (2022) [TVDBID-42",
+                      "Example Series (2022) (tvdb-99", "Example Series (2022) {tvdb-42} [tmdb-99",
                       "Example Series (2022) (TVDBID-99)", "Example Series (2022) (tmdb-42)",
-                      "Example Series (2022) (imdbid-tt42)"])
-    func `A different provider identifier cannot silently authorize an existing show folder`(name: String) {
-        let inventory = [directory([], names: ["Series"]), directory(["Series"], names: [name], inode: 30)]
-        let result = organize(episodeMetadata(provider: .tvdb), context: ["Media"], directories: inventory)
-        #expect(result.requestedPaths.isEmpty)
-        #expect(!result.issues.isEmpty)
-        let selected = organize(episodeMetadata(provider: .tvdb), context: ["Media", name])
-        #expect(selected.requestedPaths.isEmpty)
-        #expect(!selected.issues.isEmpty)
+                      "Example Series (2022) (imdbid-tt42)",
+                      "Example Series (2022) {tvdb-42} [imdbid-tt0000099]",
+                      "Example Series (2022) [tmdbid-99] {tvdb-42}",
+                      "Example Series (2022) (tvdb-42) (TVDBID-99)"])
+    func `Conflicting or stacked identifiers cannot authorize an existing show folder`(name: String) {
+        expectBlockedFolder(name, for: episodeMetadata(provider: .tvdb))
+    }
+
+    @Test(arguments: [MediaKind.movie, .episode])
+    func `A shared title folder cannot merge distinct records from one catalog`(kind: MediaKind) {
+        let first = fixtures.file("First.mkv")
+        let second = fixtures.file("Second.mp4", inode: 101)
+        let movie = kind == .movie
+        let provider: ProviderID = movie ? .tmdb : .tvdb
+        let category = movie ? "Movies" : "TV"
+        let title = "North Pier (2020)"
+        let both: Set<UUID> = [first.id, second.id]
+        func selection(_ record: String, season: Int, catalog: ProviderID) -> MetadataSelection {
+            let identity = CatalogIdentity(provider: catalog, kind: kind, recordID: movie ? record : "10\(season)",
+                seriesID: movie ? nil : record)
+            return .init(kind: kind, title: "North Pier", year: 2020, season: movie ? nil : season,
+                episodes: movie ? [] : [.init(number: 1)], provenance: .catalog(identity: identity, retrievedAt: .distantPast))
+        }
+        func plan(_ other: MetadataSelection, names: [String], included: Set<UUID>? = nil) -> LibraryOrganizationPlan {
+            LibraryOrganization.plan(files: [first, second],
+                selections: [first.id: selection("42", season: 1, catalog: provider), second.id: other],
+                selectedIDs: both, preset: .plex, root: root, rootPathComponents: [category],
+                directories: [directory([], names: names)], includedIDsForReview: included)
+        }
+        let distinct = selection("99", season: 2, catalog: provider)
+        for names in [[String](), [title]] {
+            let blocked = plan(distinct, names: names)
+            #expect(blocked.requestedPaths.isEmpty)
+            #expect(Set(blocked.issues.compactMap(\.fileID)) == both)
+            #expect(blocked.issues.map(\.code) == ["libraryOrganization", "libraryOrganization"])
+        }
+        let excluded = plan(distinct, names: [title], included: [first.id])
+        #expect(excluded.issues.isEmpty && excluded.requestedPaths.count == 2)
+        let same = plan(selection("42", season: 2, catalog: provider), names: [title])
+        #expect(same.issues.isEmpty && same.requestedPaths.count == 2)
+        let mixed = plan(selection("99", season: 2, catalog: movie ? .tvdb : .tmdb), names: [title])
+        #expect(mixed.issues.isEmpty && mixed.requestedPaths.count == 2)
+        #expect(plan(selection("042", season: 2, catalog: provider), names: [title]).issues.isEmpty)
+        let left = "\(title) {\(provider.rawValue)-42}"
+        let right = "\(title) [\(provider.rawValue)id-99]"
+        let separate = plan(distinct, names: [right, left])
+        #expect(separate.issues.isEmpty)
+        #expect(separate.requestedPaths[first.id] == (movie ? [left] : [left, "Season 01"]))
+        #expect(separate.requestedPaths[second.id] == (movie ? [right] : [right, "Season 02"]))
+    }
+
+    @Test(arguments: [MediaKind.movie, .episode])
+    func equivalentNewFolderSpellingsCannotMergeDistinctCatalogRecords(kind: MediaKind) {
+        let first = fixtures.file("First.mkv")
+        let second = fixtures.file("Second.mp4", inode: 101)
+        let both: Set<UUID> = [first.id, second.id]
+        let movie = kind == .movie
+        func selection(_ title: String, id: String, season: Int) -> MetadataSelection {
+            let identity = CatalogIdentity(provider: .tmdb, kind: movie ? .movie : .series, recordID: id)
+            return .init(kind: kind, title: title, year: 2020, season: movie ? nil : season,
+                episodes: movie ? [] : [.init(number: 1)], provenance: .catalog(identity: identity, retrievedAt: .distantPast))
+        }
+        func plan(_ title: String) -> LibraryOrganizationPlan {
+            LibraryOrganization.plan(files: [first, second], selections: [
+                first.id: selection("Café", id: "42", season: 1), second.id: selection(title, id: "99", season: 2)
+            ], selectedIDs: both, preset: .jellyfin, root: root, rootPathComponents: [movie ? "Movies" : "TV"],
+                directories: [directory([], names: [])])
+        }
+        let conflict = plan("CAFE\u{301}")
+        #expect(conflict.requestedPaths.isEmpty)
+        #expect(Set(conflict.issues.compactMap(\.fileID)) == both)
+        let separate = plan("CAFE")
+        #expect(separate.issues.isEmpty)
+        #expect(separate.requestedPaths[first.id]?.first == "Café (2020)")
+        #expect(separate.requestedPaths[second.id]?.first == "CAFE (2020)")
+    }
+
+    @Test(arguments: [
+        CatalogIdentity(provider: .tvdb, kind: .episode, recordID: "42"),
+        CatalogIdentity(provider: .tvdb, kind: .series, recordID: "99", seriesID: "42"),
+        CatalogIdentity(provider: .tvdb, kind: .movie, recordID: "42", seriesID: "99")
+    ])
+    func `Missing or conflicting series evidence cannot authorize a matching numeric label`(identity: CatalogIdentity) {
+        let movie = identity.kind == .movie
+        let metadata = MetadataSelection(kind: movie ? .movie : .episode, title: "Example", year: 2022,
+            season: movie ? nil : 3, episodes: movie ? [] : [.init(number: 2)],
+            provenance: .catalog(identity: identity, retrievedAt: .distantPast))
+        expectBlockedFolder("Example (2022) {tvdb-42}", for: metadata)
+    }
+
+    @Test(arguments: ["0", "042", "٤٢", "18446744073709551616"])
+    func `A matching but noncanonical record number cannot authorize a movie folder`(record: String) {
+        let identity = CatalogIdentity(provider: .tmdb, kind: .movie, recordID: record)
+        let metadata = MetadataSelection(kind: .movie, title: "Film", year: 2020,
+            provenance: .catalog(identity: identity, retrievedAt: .distantPast))
+        expectBlockedFolder("Film (2020) [tmdbid-\(record)]", for: metadata)
+    }
+
+    private func expectBlockedFolder(_ name: String, for metadata: MetadataSelection) {
+        let category = metadata.kind == .movie ? "Movies" : "Series"
+        let inventory = [directory([], names: [category]), directory([category], names: [name], inode: 30)]
+        let discovered = organize(metadata, context: ["Media"], directories: inventory)
+        // A direct grant outside a recognized category must also prevent a nested hierarchy.
+        let selected = organize(metadata, context: ["Media", name])
+        for plan in [discovered, selected] {
+            #expect(plan.requestedPaths.isEmpty)
+            #expect(plan.issues.map(\.code) == ["libraryOrganization"])
+        }
     }
 
     @Test(arguments: ["(tvdb-42)", "(TVDBID-42)", "[tvdbid-42]", "{tvdb-42}"])
@@ -237,10 +399,17 @@ struct LibraryOrganizationTests {
         #expect(!manual.issues.isEmpty)
     }
 
-    @Test
-    func `A parenthesized catalog marker can identify the selected series above a season`() {
+    @Test(arguments: [
+        CatalogIdentity(provider: .tvdb, kind: .series, recordID: "42"),
+        CatalogIdentity(provider: .tvdb, kind: .series, recordID: "42", seriesID: "42"),
+        CatalogIdentity(provider: .tvdb, kind: .episode, recordID: "42", seriesID: "42"),
+        CatalogIdentity(provider: .tvdb, kind: .episode, recordID: "99", seriesID: "42")
+    ])
+    func `A parenthesized catalog marker can identify the selected series above a season`(identity: CatalogIdentity) {
         let context = ["TV", "Example Series (2022) (TVDBID-42)", "Season 03"]
-        let result = organize(episodeMetadata(provider: .tvdb), context: context)
+        let metadata = MetadataSelection(kind: .episode, title: "Example Series", year: 2022, season: 3,
+            episodes: [.init(number: 2)], provenance: .catalog(identity: identity, retrievedAt: .distantPast))
+        let result = organize(metadata, context: context)
         #expect(result.issues.isEmpty)
         #expect(result.requestedPaths.values.first == [])
         #expect(organize(episodeMetadata(provider: .tmdb), context: context).requestedPaths.isEmpty)

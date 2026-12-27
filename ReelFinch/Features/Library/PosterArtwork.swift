@@ -172,9 +172,28 @@ struct LocalPosterControls: View {
                           systemImage: "photo")
                 }
                 .accessibilityIdentifier("chooseLocalPoster")
+                .disabled(!hasLocal && model.artwork.atLocalLimit)
                 if hasLocal {
                     Button("Remove Local Poster") { model.artwork.removeLocal(for: row.id) }
                         .accessibilityIdentifier("removeLocalPoster")
+                } else if model.artwork.atLocalLimit {
+                    Text("You can keep up to 16 local posters in this workspace. Remove a local poster before adding another.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    let choices = model.unlistedPosters
+                    if !choices.isEmpty {
+                        Menu("Remove Unlisted Poster") {
+                            ForEach(choices) { choice in
+                                Button {
+                                    model.removeUnlistedPoster(choice)
+                                } label: {
+                                    Text(verbatim: choice.path)
+                                }
+                            }
+                        }
+                        .accessibilityIdentifier("removeUnlistedPoster")
+                        .help("Release one local poster for a video outside this scan. The image and video files stay unchanged.")
+                    }
                 }
                 if reading {
                     ProgressView().controlSize(.small)

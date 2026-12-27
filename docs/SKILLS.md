@@ -1,12 +1,12 @@
 # Project skills
 
-Current verified local delivery: **ReelFinch 0.1.13 (14)**. Separate Release test compilation, the normal production Release build and complete DMG/PKG payload verification passed. Three fresh isolated startup sessions passed; new catalog/Settings and rename/Undo observations are recorded separately in [current results](POLISH_CONTINUATION_RESULTS.md), [current gates](../.build/polish-continuation-20261002/delivery-0113/gates-final.json) and [implementation status](IMPLEMENTATION_STATUS.md). The update adds a pinned **Catalogs…** sheet, named Naming/Providers sections and clearer individual/batch metadata-save guidance. Earlier candidate passes remain historical. Full GUI, VoiceOver/audits/Instruments, native hierarchy, live configured providers, installed upgrade, older macOS/physical Intel and public release remain open.
+For current source and qualification use the [cloud handoff](CLOUD_HANDOFF.md) and [test evidence](IMPLEMENTATION_STATUS.md). Older delivery notes refer to other revisions.
 
 ReelFinch includes **18 project-local skills**: one project-specific skill and 17 snapshots of relevant installed skills. Every selected snapshot includes its supporting references, scripts, templates, assets and bundled license files. Files are local; no global skills were changed and no skills were downloaded. Generated Python caches were excluded.
 
 ## Start here
 
-1. Read [AGENTS.md](../AGENTS.md), [PRODUCTION_POLISH_HANDOVER.md](PRODUCTION_POLISH_HANDOVER.md), [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md), [SCOPE_UPDATES.md](SCOPE_UPDATES.md) and the [native acceptance checkpoint](FINAL_NATIVE_ACCEPTANCE_RESULTS.md), then [reelfinch-development](../.agents/skills/reelfinch-development/SKILL.md). The root [SKILL.md](../SKILL.md) is the skill entry point and [SKILLS.md](../SKILLS.md) points to this catalog. [NEW_CHAT_PROMPT.md](NEW_CHAT_PROMPT.md) routes to the orchestrator and worker starters.
+1. Read [AGENTS.md](../AGENTS.md), [the board](POLISH_WORK_BOARD.md) and [reelfinch-development](../.agents/skills/reelfinch-development/SKILL.md). The [root skill](../SKILL.md) and [skill routes](../SKILLS.md) point here. [Chat starters](NEW_CHAT_PROMPT.md) cover each role.
 2. Load the skill matching the current task and only the references needed for that task. The five core skills below are the normal development set; they are not a request to load every reference on each turn.
 3. Follow the project architecture and current user instructions if generic examples in a snapshot use a different app structure or deployment target.
 
@@ -30,13 +30,20 @@ ReelFinch already implements movie, TV/anime and music import, explicit metadata
 
 Load the listed skills only when their task applies. For a requested parallel review or broad refactor, an appropriate installed review/refactor skill may help if it is available in the new session; this does not require copying or installing more skills. Keep file ownership explicit and Xcode project edits under one coordinator.
 
-The latest **“Complete all”**, **full GUI/UX/UI** and **“Carry on”** authorize continued reviewed isolated native scenarios under [current scope](SCOPE_UPDATES.md). Root owns the serialized desktop/build locks and exact current runtime/session binding; staging, source review and clear preflight are not acceptance. Workers prepare/review assigned packets and stop on interference. Only root may dismiss interfering requests within the recorded Deny/Don’t Allow authority, without credentials/access approval. Finder automation and `scripts/test.sh` remain excluded. Use [continued GUI results](CONTINUED_GUI_RESULTS.md) for actual current outcomes and historical records only for their bound revisions. Documentation-only work needs link/binding checks, not another build or launch.
+Cloud work uses synthetic media and injected transports. Earlier desktop approvals do not authorize local sessions, provider accounts, Keychain access or installation here.
 
 ## Parallel execution and installed guidance
 
-Follow [PARALLEL_WORK.md](PARALLEL_WORK.md), the [ownership board](POLISH_WORK_BOARD.md) and project roles in [`.codex/agents`](../.codex/agents). [Project configuration](../.codex/config.toml) enables agents with up to eight spawned threads; local multi-agent execution was already enabled when inspected on 30 September. All project chats and agents use the user's **GPT-6.1 Sol / ultra / Fast** choice. Spawn explicitly with `gpt-6.1-sol` and `ultra`; Fast maps to the priority service tier. Client/runtime limits still apply. Permission/tool choices remain inherited; global configuration was not changed.
+Use [one coordinator](PARALLEL_WORK.md), the [board](POLISH_WORK_BOARD.md) and [project roles](../.codex/agents). The [configuration](../.codex/config.toml) leaves model and reasoning to the active account. On 27 December the runtime allowed four simultaneous agents including the coordinator, within the project's higher ceiling. Check capacity before assigning work.
 
-When available, the installed `orchestrate-batch-refactor` skill supplies packet/dependency guidance, `review-swarm` supports an explicitly requested parallel review, and `skill-creator` validates authored skill updates. They are optional installed resources, not additional vendored snapshots or runtime dependencies. `openai-docs` is relevant to Codex configuration/thread questions; fetch current official documentation before asserting client capabilities. No skill grants a top-level-chat creation tool.
+| Available on 27 December 2026 | Scope |
+| --- | --- |
+| GitHub connector and Git | Read private branches, PR and signature status. Build and replay the reviewed source diff locally. |
+| Library skill and connector | Save a private source package and checksum, then verify both receipts. Drive is the historical recovery source. |
+| Cloud runtime skill, Git, Swift 6.4.4, Python 3, plutil, pkg-config and OpenSSL | Linux package tests, syntax and resource checks. The package has no external Swift dependencies. |
+| Deferred to an authorized Mac | No Apple SDK, Xcode or macOS execution connector here. SwiftUI, ImageIO, Keychain, sandbox grants, APFS and signing need separate checks. |
+
+Provider adapters are app code. Offline response fixtures cover request and selection behavior. No connected account or extra metadata MCP is needed for those tests.
 
 ## Core development skills
 
@@ -107,7 +114,7 @@ The [machine-readable manifest](skill-sources.json) records each absolute source
 | imagegen | `codex/.system/imagegen` | `8db1a61c1404` | 12 |
 | openai-docs | `codex/.system/openai-docs` | `e946a30117a9` | 17 |
 
-The manifest separately records the authored `reelfinch-development` files and root skill entry point, revised for the current handover on **2026-09-30**. The root entry point is not counted as a second skill. Vendored snapshot hashes and contents remain unchanged. Their guidance may age, and availability assertions must be checked against the current SDK and official documentation.
+The manifest records the project skill and root entry point separately. Both were refreshed on **2026-12-27**. Verify their lengths and SHA-256 hashes after edits. Preserve all vendored snapshots and licenses. Check version-sensitive advice against the target SDK.
 
 ## Maintaining this bundle
 
