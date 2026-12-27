@@ -1,6 +1,14 @@
 # ReelFinch cloud handoff
 
-26 December 2026 · Source review on `cloud/reliable-rename-organize`
+## Catalog and artwork candidate · 26 December 2026
+
+The private GitHub connector now sees `T-J-X/ReelFinch`. GitHub reports a valid signature for `main` at `3e333468d03ca33533112a7616e8025b44613e91`, tree `f64ca1469440f0458d27f6481fd104ba1d030de2`. Its sole parent is the preserved cloud checkpoint `6a4162c06c7a01fd39b85c2877da7b7f4dda4b9c`. The new review is isolated on `review/reelfinch-catalog-workflows`. No remote branch or pull request was created.
+
+Use the new source-only signing patch against that signed parent. Check the candidate tree against the separately supplied handoff before owner-local signing. If the private head changes, reconcile and retest before signing. The snapshot and bundle directions below describe the earlier recovery and do not apply to this patch.
+
+See [movie and TV matching](CATALOG_ARTWORK.md), [current test evidence](IMPLEMENTATION_STATUS.md) and [quick start](QUICK_START.md#review-movie-and-tv-artwork). The release remains gated on Mac validation.
+
+## Earlier cloud recovery · 26 December 2026 · `cloud/reliable-rename-organize`
 
 **Release decision**
 

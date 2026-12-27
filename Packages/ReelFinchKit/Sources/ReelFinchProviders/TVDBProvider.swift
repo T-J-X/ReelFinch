@@ -20,48 +20,76 @@ public struct TVDBProvider: MetadataProvider {
         try query.validate()
         guard capabilities.mediaKinds.contains(query.kind) else { throw ProviderError.invalidRequest }
         let movie = query.kind == .movie
+        let lang = try tvdbLanguage(query.language)
         var parameters = [URLQueryItem(name: "query", value: query.title), .init(name: "type", value: movie ? "movie" : "series"),
                           .init(name: "limit", value: "50"), .init(name: "offset", value: "0")]
         if let year = query.year { parameters.append(.init(name: "year", value: String(year))) }
         // The search `language` parameter filters original language; it is not a title-translation preference.
         let payload = try await session.get("/search", query: parameters, ttl: policy.searchTTL)
-        let result = try decodeProvider(Envelope<[SearchRecord]>.self, from: payload)
-        let lang = try tvdbLanguage(query.language)
-        return try result.data.map { record in
-            guard record.type == (movie ? "movie" : "series"), let title = nonempty(record.translations?[lang]) ?? nonempty(record.name),
-                  !record.tvdb_id.isEmpty else { throw ProviderError.malformedResponse }
-            _ = try numericID(record.tvdb_id)
-            return MetadataCandidate(identity: CatalogIdentity(provider: .tvdb, kind: movie ? .movie : .series, recordID: record.tvdb_id),
-                                     title: title, originalTitle: record.name, year: catalogYear(record.year), overview: record.overviews?[lang] ?? record.overview,
-                                     language: query.language, retrievedAt: payload.fetchedAt,
-                                     actualTitleLanguage: nonempty(record.translations?[lang]) == nil ? record.primary_language : lang,
-                                     catalogURL: catalogURL(id: record.tvdb_id, movie: movie))
+        return try await payload.validated(by: session.client) {
+            let result = try decodeProvider(Envelope<[SearchRecord]>.self, from: payload)
+            return try result.data.map { record in
+                guard record.type == (movie ? "movie" : "series"), let title = nonempty(record.translations?[lang]) ?? nonempty(record.name),
+                      (try? canonicalRecordID(record.tvdb_id)) != nil else { throw ProviderError.malformedResponse }
+                return MetadataCandidate(identity: CatalogIdentity(provider: .tvdb, kind: movie ? .movie : .series, recordID: record.tvdb_id),
+                                         title: title, originalTitle: record.name, year: catalogYear(record.year), overview: record.overviews?[lang] ?? record.overview,
+                                         language: query.language, retrievedAt: payload.fetchedAt,
+                                         actualTitleLanguage: nonempty(record.translations?[lang]) == nil ? record.primary_language : lang,
+                                         catalogURL: catalogURL(id: record.tvdb_id, movie: movie), poster: record.poster)
+            }
         }
+    }
+
+    /// Fetch an exact movie or series candidate. Episode lookups take the parent series ID.
+    public func lookupRecord(id: String, kind: MediaKind, language: String = "en") async throws -> MetadataCandidate {
+        guard capabilities.mediaKinds.contains(kind) else { throw ProviderError.unsupportedLookup }
+        return try await detail(id: id, movie: kind == .movie, language: language).candidate
+    }
+
+    private func detail(id: String, movie: Bool, language: String) async throws
+        -> (candidate: MetadataCandidate, record: Record, translationLanguage: String) {
+        let id = try canonicalRecordID(id)
+        let lang = try tvdbLanguage(language)
+        let entity = movie ? "movies" : "series"
+        let payload = try await session.get("/\(entity)/\(id)/extended", ttl: policy.detailTTL)
+        let (record, sourceTitle) = try await payload.validated(by: session.client) {
+            let record = try decodeProvider(Envelope<Record>.self, from: payload).data
+            guard String(record.id) == id, record.type == nil || record.type == (movie ? "movie" : "series"),
+                  let sourceTitle = nonempty(record.name) else { throw ProviderError.malformedResponse }
+            return (record, sourceTitle)
+        }
+        let translation = try await translated(entity: entity, id: id, language: lang)
+        let translatedTitle = nonempty(translation?.name)
+        let year = catalogYear(movie ? record.year ?? record.first_release?.date : record.firstAired ?? record.year)
+        let candidate = MetadataCandidate(identity: CatalogIdentity(provider: identity, kind: movie ? .movie : .series, recordID: id),
+                                          title: translatedTitle ?? sourceTitle, originalTitle: sourceTitle, year: year,
+                                          overview: nonempty(translation?.overview) ?? record.overview,
+                                          language: language, retrievedAt: payload.fetchedAt,
+                                          actualTitleLanguage: translatedTitle == nil ? record.originalLanguage : lang,
+                                          catalogURL: catalogURL(id: id, movie: movie), poster: record.poster)
+        return (candidate, record, lang)
     }
 
     public func resolve(_ candidate: MetadataCandidate, season: Int? = nil, episodeNumbers: [Int] = [],
                         language: String = "en", order: EpisodeOrder = .aired) async throws -> MetadataSelection {
-        guard candidate.identity.provider == identity else { throw ProviderError.invalidRequest }
-        let id = try numericID(candidate.identity.recordID)
-        let movie = candidate.identity.kind == .movie
-        guard movie || candidate.identity.kind == .series else { throw ProviderError.invalidRequest }
-        let payload = try await session.get("/\(movie ? "movies" : "series")/\(id)/extended", ttl: policy.detailTTL)
-        let record = try decodeProvider(Envelope<Record>.self, from: payload).data
-        guard String(record.id) == id, let sourceTitle = nonempty(record.name) else { throw ProviderError.malformedResponse }
-        let lang = try tvdbLanguage(language)
-        let translation = try await translated(entity: movie ? "movies" : "series", id: id, language: lang)
-        let title = nonempty(translation?.name) ?? sourceTitle
-        let year = catalogYear(movie ? record.year ?? record.first_release?.date : record.firstAired ?? record.year)
-        if movie {
-            let identity = CatalogIdentity(provider: .tvdb, kind: .movie, recordID: id)
-            return MetadataSelection(kind: .movie, title: title, year: year, language: language,
-                                     provenance: .catalog(identity: identity, retrievedAt: payload.fetchedAt), confirmed: false,
-                                     actualTitleLanguage: nonempty(translation?.name) == nil ? record.originalLanguage : lang,
-                                     catalogURL: catalogURL(id: id, movie: true))
+        let kind = candidate.identity.kind
+        let id = candidate.identity.recordID
+        guard kind == .movie || kind == .series,
+              candidate.identity == CatalogIdentity(provider: identity, kind: kind, recordID: id) else {
+            throw ProviderError.invalidRequest
         }
-        let season = try validateEpisodes(season: season, numbers: episodeNumbers, order: order)
+        let season = kind == .movie ? nil : try validateEpisodes(season: season, numbers: episodeNumbers, order: order)
+        let (resolved, record, lang) = try await detail(id: id, movie: kind == .movie, language: language)
+        guard let season else {
+            return MetadataSelection(kind: .movie, title: resolved.title, year: resolved.year, language: language,
+                                     provenance: .catalog(identity: resolved.identity, retrievedAt: resolved.retrievedAt), confirmed: false,
+                                     actualTitleLanguage: resolved.actualTitleLanguage, catalogURL: resolved.catalogURL)
+        }
         let typePayload = try await session.get("/seasons/types", ttl: policy.detailTTL)
-        let types = try decodeProvider(Envelope<[SeasonType]>.self, from: typePayload).data
+        let types = try await typePayload.validated(by: session.client) {
+            let types = try decodeProvider(Envelope<[SeasonType]>.self, from: typePayload).data
+            return types
+        }
         // `default` is deliberately never equated to aired order.
         guard types.contains(where: { $0.type == "official" }) else { throw ProviderError.unsupportedOrder }
         if let seasons = record.seasons, !seasons.contains(where: { $0.number == season && $0.type.type == "official" }) {
@@ -81,26 +109,29 @@ public struct TVDBProvider: MetadataProvider {
         }
         let identity = CatalogIdentity(provider: .tvdb, kind: .episode, recordID: id, seriesID: id,
                                        episodeIDs: episodes.compactMap(\.id), order: .aired, orderRawValue: "official")
-        return MetadataSelection(kind: .episode, title: title, year: year, season: season, episodes: episodes,
+        return MetadataSelection(kind: .episode, title: resolved.title, year: resolved.year, season: season, episodes: episodes,
                                  language: language, order: .aired,
                                  provenance: .catalog(identity: identity, retrievedAt: fetchedAt), confirmed: false,
-                                 actualTitleLanguage: nonempty(translation?.name) == nil ? record.originalLanguage : lang,
-                                 catalogURL: catalogURL(id: id, movie: false))
+                                 actualTitleLanguage: resolved.actualTitleLanguage, catalogURL: resolved.catalogURL)
     }
 
     public func lookup(externalID: String, namespace: ExternalIDNamespace, kind: MediaKind, language: String = "en") async throws -> [MetadataCandidate] {
         guard namespace == .imdb, kind == .movie || kind == .series || kind == .episode else { throw ProviderError.unsupportedLookup }
+        _ = try tvdbLanguage(language)
         guard externalID.hasPrefix("tt"), externalID.dropFirst(2).count >= 5 else { throw ProviderError.invalidRequest }
         _ = try numericID(String(externalID.dropFirst(2)))
         let payload = try await session.get("/search/remoteid/\(externalID)", ttl: policy.detailTTL)
-        let results = try decodeProvider(Envelope<[RemoteResult]>.self, from: payload).data
-        return try results.compactMap { value in
-            guard let record = kind == .movie ? value.movie : value.series else { return nil }
-            guard record.id > 0, let title = nonempty(record.name) else { throw ProviderError.malformedResponse }
-            return MetadataCandidate(identity: CatalogIdentity(provider: .tvdb, kind: kind == .movie ? .movie : .series, recordID: String(record.id)),
-                                     title: title, year: catalogYear(record.year ?? record.firstAired), language: language,
-                                     retrievedAt: payload.fetchedAt, actualTitleLanguage: record.originalLanguage,
-                                     catalogURL: catalogURL(id: String(record.id), movie: kind == .movie))
+        return try await payload.validated(by: session.client) {
+            let results = try decodeProvider(Envelope<[RemoteResult]>.self, from: payload).data
+            return try results.compactMap { value in
+                guard let record = kind == .movie ? value.movie : value.series else { return nil }
+                guard record.id > 0, record.type == nil || record.type == (kind == .movie ? "movie" : "series"),
+                      let title = nonempty(record.name) else { throw ProviderError.malformedResponse }
+                return MetadataCandidate(identity: CatalogIdentity(provider: .tvdb, kind: kind == .movie ? .movie : .series, recordID: String(record.id)),
+                                         title: title, year: catalogYear(record.year ?? record.firstAired), language: language,
+                                         retrievedAt: payload.fetchedAt, actualTitleLanguage: record.originalLanguage,
+                                         catalogURL: catalogURL(id: String(record.id), movie: kind == .movie), poster: record.poster)
+            }
         }
     }
 
@@ -117,21 +148,32 @@ public struct TVDBProvider: MetadataProvider {
                                                 query: [.init(name: "page", value: String(page)), .init(name: "season", value: String(season))],
                                                 ttl: min(policy.detailTTL, 86_400))
             fetchedAt = max(fetchedAt, payload.fetchedAt)
-            let result = try decodeProvider(Envelope<EpisodePage>.self, from: payload)
-            guard result.data.series.id == Int(id) else { throw ProviderError.malformedResponse }
+            let result = try await payload.validated(by: session.client) {
+                let result = try decodeProvider(Envelope<EpisodePage>.self, from: payload)
+                guard result.data.series.id == Int(id) else { throw ProviderError.malformedResponse }
+                if let next = result.links?.next {
+                    // Never follow a response URL or forward authorization to it.
+                    // Advance only our own endpoint after checking continuity.
+                    guard !result.data.episodes.isEmpty,
+                          let pages = URLComponents(string: next)?.queryItems?.filter({ $0.name == "page" }),
+                          pages.count == 1, let raw = pages.first?.value,
+                          Int(raw) == page + 1 else { throw ProviderError.malformedResponse }
+                }
+                return result
+            }
             for episode in result.data.episodes {
-                guard identifiers.insert(episode.id).inserted else { throw ProviderError.malformedResponse }
+                guard identifiers.insert(episode.id).inserted else {
+                    await session.client.discard(payload)
+                    throw ProviderError.malformedResponse
+                }
                 records.append(episode)
             }
-            if result.data.episodes.isEmpty { return (records, fetchedAt) }
             if let links = result.links {
-                guard let next = links.next else { return (records, fetchedAt) }
-                // Never follow a response URL or forward authorization to it; advance the verified endpoint ourselves.
-                guard let components = URLComponents(string: next),
-                      let raw = components.queryItems?.first(where: { $0.name == "page" })?.value,
-                      Int(raw) == page + 1 else { throw ProviderError.malformedResponse }
+                if links.next == nil { return (records, fetchedAt) }
+            } else if result.data.episodes.isEmpty {
+                // Some v4 responses omit Links. Only an empty page without a continuation proves completion.
+                return (records, fetchedAt)
             }
-            // Some v4 responses omit Links. An empty following page proves completion.
         }
         throw ProviderError.malformedResponse
     }
@@ -139,35 +181,49 @@ public struct TVDBProvider: MetadataProvider {
     private func translated(entity: String, id: String, language: String) async throws -> Translation? {
         do {
             let payload = try await session.get("/\(entity)/\(id)/translations/\(language)", ttl: policy.detailTTL)
-            let translation = try decodeProvider(Envelope<Translation>.self, from: payload).data
-            guard translation.language == language else { throw ProviderError.malformedResponse }
-            return translation
+            return try await payload.validated(by: session.client) {
+                let translation = try decodeProvider(Envelope<Translation>.self, from: payload).data
+                guard translation.language == language, translation.entityId == nil || translation.entityId == Int(id) else {
+                    throw ProviderError.malformedResponse
+                }
+                return translation
+            }
         } catch ProviderError.noCandidate { return nil }
     }
 
-    private func tvdbLanguage(_ requested: String) throws -> String {
-        guard let language = Locale.Language(identifier: requested).languageCode?.identifier(.alpha3),
-              language.count == 3, language.allSatisfy({ $0.isASCII && $0.isLetter }) else { throw ProviderError.invalidRequest }
-        return language
-    }
     private func catalogURL(id: String, movie: Bool) -> URL? {
         URL(string: "https://thetvdb.com/dereferrer/\(movie ? "movie" : "series")/\(id)")
     }
 
-    private struct Envelope<T: Decodable>: Decodable { let data: T; let links: Links? }
+    private struct Envelope<T: Decodable & Sendable>: Decodable, Sendable { let data: T; let links: Links? }
     private struct Links: Decodable { let next: String? }
     private struct SearchRecord: Decodable {
         let tvdb_id: String; let type: String; let name: String?; let year: String?; let overview: String?
         let primary_language: String?; let translations: [String: String]?; let overviews: [String: String]?
+        let image_url: ArtworkReference?; let image: ArtworkReference?; let thumbnail: ArtworkReference?
+        var poster: CatalogPoster? {
+            let full = CatalogPoster(tvdbImage: image_url?.value) == nil ? image?.value : image_url?.value
+            return CatalogPoster(tvdbImage: full, tvdbThumbnail: thumbnail?.value)
+        }
     }
     private struct Record: Decodable {
         let id: Int; let name: String?; let year: String?; let firstAired: String?; let originalLanguage: String?
+        let type: String?; let overview: String?
         let seasons: [Season]?; let first_release: Release?
+        let image: ArtworkReference?
+        var poster: CatalogPoster? { CatalogPoster(tvdbImage: image?.value) }
+    }
+    // Search and detail artwork is optional, even if an individual field has the wrong JSON type.
+    private struct ArtworkReference: Decodable {
+        let value: String?
+        init(from decoder: any Decoder) {
+            value = try? decoder.singleValueContainer().decode(String.self)
+        }
     }
     private struct Release: Decodable { let date: String? }
     private struct SeasonType: Decodable { let id: Int; let type: String }
     private struct Season: Decodable { let number: Int; let type: SeasonType }
-    private struct Translation: Decodable { let name: String?; let language: String }
+    private struct Translation: Decodable { let entityId: Int?; let name: String?; let language: String; let overview: String? }
     private struct EpisodePage: Decodable { let series: SeriesIdentity; let episodes: [Episode] }
     private struct SeriesIdentity: Decodable { let id: Int }
     private struct Episode: Decodable { let id: Int; let seriesId: Int; let seasonNumber: Int; let number: Int; let name: String? }
@@ -178,7 +234,7 @@ private actor TVDBSession {
     private let apiKey: String
     private let pin: String?
     private let tokenStore: (any ProviderTokenStore)?
-    private let client: ProviderClient
+    nonisolated let client: ProviderClient
     private var token: String?
     private var loginTask: Task<Void, Never>?
     private var loginConsumers: [UUID: CheckedContinuation<String, any Error>] = [:]

@@ -8,6 +8,7 @@ import ReelFinchProviders
 @MainActor @Observable
 final class LibraryModel {
     let settings: SettingsModel
+    let artwork = WorkspaceArtwork()
     private(set) var rows: [LibraryRow] = []
     private(set) var visibleRows: [LibraryRow] = []
     var selection: Set<UUID> = []
@@ -20,8 +21,11 @@ final class LibraryModel {
     private(set) var statusMessage = "Choose a folder to start."
     private(set) var isBusy = false
     private(set) var isApplying = false
-    var isEditingFileMetadata = false
+    enum FileEditor { case manual, candidates }
+    var fileEditor: FileEditor?
+    private var isEditingFileMetadata: Bool { fileEditor != nil }
     private var catalogPresentationID: UUID?
+    private var posterPresentationID: UUID?
     var errorMessage: String?
     private(set) var previewPlan: RenamePlan?
     private(set) var requestedManualEditRowID: UUID?
@@ -67,8 +71,12 @@ final class LibraryModel {
     @ObservationIgnored private var originalProviderMetadata: [UUID: MetadataSelection] = [:]
     @ObservationIgnored private var metadataRevisions: [UUID: UUID] = [:]
     private var includedIDs: Set<UUID> = []
-    @ObservationIgnored private var candidates: [UUID: [MetadataCandidate]] = [:]
-    @ObservationIgnored private var candidateSearchErrors: [UUID: String] = [:]
+    private struct CandidateFailure {
+        let request: CatalogSearchRequest?
+        let message: String
+    }
+    private var candidates: [UUID: CatalogSearchResults] = [:]
+    private var candidateSearchErrors: [UUID: CandidateFailure] = [:]
     @ObservationIgnored private var providerURLs: [UUID: URL] = [:]
     @ObservationIgnored private var rowErrors: [UUID: String] = [:]
     private var counts: [LibraryFilter: Int] = [:]
@@ -123,7 +131,22 @@ final class LibraryModel {
         #endif
         coordinator = RenameCoordinator(journalDirectory: support.appendingPathComponent("Journal", isDirectory: true), hooks: hooks)
         self.settings.onChange = { [weak self] in self?.settingsChanged() }
-        self.settings.onCredentialsWillChange = { [weak self] in self?.cancelWork(); self?.invalidatePreview() }
+        self.settings.onPosterReset = { [weak self] in self?.artwork.clearOnline() }
+        self.settings.onPosterEnabled = { [weak self] in
+            guard let self else { return }
+            for (row, result) in self.candidates where result.request.provider == self.settings.providerID {
+                self.artwork.register(result, rows: [row], session: self.artwork.generation)
+                if let file = self.indexedFiles[row], self.isCurrentSnapshot(file), let selection = self.metadata[row] {
+                    self.artwork.restoreReviewedPoster(from: result, file: file, selection: selection)
+                }
+            }
+        }
+        self.settings.onCredentialsWillChange = { [weak self] in
+            guard let self else { return }
+            if self.isBusy && !self.isApplying { self.cancelWork() }
+            self.artwork.clearOnline()
+            self.settingsChanged()
+        }
     }
 
     var folderName: String { folderURL?.lastPathComponent ?? "No Folder Selected" }
@@ -147,11 +170,36 @@ final class LibraryModel {
         return true
     }
 
+    func beginPosterPresentation(for file: FileSnapshot) -> UUID? {
+        guard canStartWorkspaceAction, selectedRow?.snapshot == file, file.kind == .video,
+              isCurrentSnapshot(file) else { return nil }
+        let id = UUID()
+        posterPresentationID = id
+        return id
+    }
+
+    func canReviewPoster(_ token: UUID?, for file: FileSnapshot) -> Bool {
+        guard let token, posterPresentationID == token else { return false }
+        return !isBusy && selectedRow?.snapshot == file && isCurrentSnapshot(file)
+    }
+
+    func endPosterPresentation(_ token: UUID) {
+        if posterPresentationID == token { posterPresentationID = nil }
+    }
+
     var canStartWorkspaceAction: Bool {
         !isBrowsingCatalogs && canInteractWithCatalogs
     }
-    var canInteractWithCatalogs: Bool {
-        !isBusy && !isEditingFileMetadata && namePreview == nil && batchMetadata == nil &&
+    var canInteractWithCatalogs: Bool { !isEditingFileMetadata && readyForCatalogWork }
+
+    // The native sheet holds the workspace edit lock until dismissal. Its
+    // own controls must remain usable while unrelated commands stay locked.
+    var canUseCandidateSheet: Bool {
+        fileEditor == .candidates && !isBrowsingCatalogs && readyForCatalogWork && !settings.isSavingCredentials
+    }
+
+    private var readyForCatalogWork: Bool {
+        !isBusy && posterPresentationID == nil && namePreview == nil && batchMetadata == nil &&
             destinationEditor == nil && animeMapping == nil && previewPlan == nil
     }
     var canPreview: Bool { canStartWorkspaceAction && scanComplete && scannedRecursively == settings.includeSubfolders && !includedIDs.isEmpty }
@@ -522,8 +570,7 @@ final class LibraryModel {
                 metadata[id] = value
                 if case .manual = value.provenance { providerURLs[id] = nil }
                 metadataRevisions[id] = UUID()
-                candidates[id] = nil
-                candidateSearchErrors[id] = nil
+                clearResults(for: id)
                 rowErrors[id] = nil
             }
             dismissBatchMetadata()
@@ -551,8 +598,7 @@ final class LibraryModel {
             metadata[source.id] = selection
             if case .manual = selection.provenance { providerURLs[source.id] = nil }
             metadataRevisions[source.id] = UUID()
-            candidates[source.id] = nil
-            candidateSearchErrors[source.id] = nil
+            clearResults(for: source.id)
             rowErrors[source.id] = nil
             invalidatePreview()
             rebuildRows()
@@ -560,21 +606,40 @@ final class LibraryModel {
         } catch { return error.localizedDescription }
     }
 
-    func candidateRows(for id: UUID, kind: MediaKind? = nil) -> [CandidateRow] {
-        (candidates[id] ?? []).filter { kind == nil || $0.identity.kind == kind }
-            .map { CandidateRow($0, id: Self.candidateID($0)) }
+    func hasCandidateResults(for id: UUID) -> Bool {
+        candidates[id]?.candidates.isEmpty == false
     }
 
-    func candidateSearchError(for id: UUID) -> String? { candidateSearchErrors[id] }
-    func candidateSearchCompleted(for id: UUID) -> Bool { candidates[id] != nil }
+    func lastCandidateRequest(for id: UUID) -> CatalogSearchRequest? {
+        candidates[id]?.request ?? candidateSearchErrors[id]?.request
+    }
+
+    func candidateRows(for id: UUID, matching request: CatalogSearchRequest?) -> [CandidateRow] {
+        (candidates[id]?.matches(for: request) ?? []).map { CandidateRow($0, id: Self.candidateID($0)) }
+    }
+
+    func candidateSearchError(for id: UUID, matching request: CatalogSearchRequest?) -> String? {
+        guard let failure = candidateSearchErrors[id], failure.request == request else { return nil }
+        return failure.message
+    }
+
+    func candidateSearchCompleted(for id: UUID, matching request: CatalogSearchRequest?) -> Bool {
+        guard let request else { return false }
+        return candidates[id]?.request == request
+    }
+
+    private func clearResults(for id: UUID) {
+        artwork.clearSearch(for: id)
+        candidates[id] = nil
+        candidateSearchErrors[id] = nil
+    }
 
     func resetToProvider(_ rowID: UUID) {
         guard canStartWorkspaceAction, let original = originalProviderMetadata[rowID] else { return }
         if original.anime != nil { prepareAnimeMapping(rowID); return }
         metadata[rowID] = original
         metadataRevisions[rowID] = UUID()
-        candidates[rowID] = nil
-        candidateSearchErrors[rowID] = nil
+        clearResults(for: rowID)
         rowErrors[rowID] = nil
         invalidatePreview()
         rebuildRows()
@@ -583,61 +648,73 @@ final class LibraryModel {
     func matchSelection() {
         guard canMatch else { return }
         let targets = Set(catalogSearchTargets.map(\.id))
-        searchRows(targets, queryOverride: nil)
+        searchRows(targets, request: nil)
     }
 
-    func searchCandidates(for id: UUID, query: String, kindOverride: MediaKind? = nil,
-                          artist: String? = nil, album: String? = nil, year: String? = nil) {
-        searchRows([id], queryOverride: query, kindOverride: kindOverride,
-                   artistOverride: artist, albumOverride: album, yearOverride: year)
+    func searchCandidates(for id: UUID, request: CatalogSearchRequest) {
+        guard let row = editingRow(for: id), requestMatchesSettings(request, row: row) else { return }
+        searchRows([id], request: request)
     }
 
-    func clearCandidateSearch(for id: UUID) {
-        guard !isApplying else { return }
-        if isBusy { cancelWork() }
+    private func requestMatchesSettings(_ request: CatalogSearchRequest, row: LibraryRow) -> Bool {
+        let catalog = row.isMusic ? settings.musicProviderID : settings.providerID
+        return request.provider == catalog && request.language == settings.language &&
+            (request.kind == .music) == row.isMusic && !settings.isSavingCredentials
+    }
+
+    func chooseCandidate(_ candidateID: String, for rowID: UUID, request: CatalogSearchRequest,
+                         season: Int?, episodeNumbers: [Int], completion: @escaping @MainActor (Bool) -> Void) {
+        guard canUseCandidateSheet, let row = editingRow(for: rowID), requestMatchesSettings(request, row: row),
+              let matches = candidates[rowID],
+              let candidate = matches.matches(for: request).first(where: { Self.candidateID($0) == candidateID })
+        else { completion(false); return }
         invalidatePreview()
-        candidates[id] = nil
-        candidateSearchErrors[id] = nil
-        rowErrors[id] = nil
-        rebuildRows()
-    }
-
-    func chooseCandidate(_ candidateID: String, for rowID: UUID, sourceEpisodeNumbers: [Int]? = nil,
-                         onResolved: (() -> Void)? = nil) {
-        guard !isBusy, let candidate = candidates[rowID]?.first(where: { Self.candidateID($0) == candidateID }),
-              let row = editingRow(for: rowID) else { return }
-        invalidatePreview()
+        candidateSearchErrors[rowID] = nil
         let jobGeneration = generation
         let revision = metadataRevisions[rowID]
-        let language = settings.language
         let order = settings.episodeOrder
-        runWork {
-            let provider = try await self.settings.provider(candidate.identity.provider)
-            let isAnime = candidate.identity.provider == .jikan
-            let resolved = try await provider.resolve(candidate, season: isAnime ? nil : row.season,
-                episodeNumbers: isAnime ? (sourceEpisodeNumbers ?? []) : (row.metadata?.episodes.map(\.number) ?? row.parsed.episodes),
-                language: language, order: isAnime ? .absolute : order)
+        let confirmation = UUID()
+        runWork(onFinish: {
+            let mapped = self.animeMappingGeneration == jobGeneration && self.animeMappingSource?.id == rowID
+            completion(self.generation == jobGeneration && (mapped || self.metadataRevisions[rowID] == confirmation))
+        }) {
+            let resolved: MetadataSelection
+            do {
+                let provider = try await self.settings.provider(request.provider)
+                try Task.checkCancellation()
+                guard self.generation == jobGeneration, self.metadataRevisions[rowID] == revision,
+                      self.requestMatchesSettings(request, row: row) else { return }
+                resolved = try await matches.resolve(candidate, for: request, using: provider, season: season,
+                                                     episodeNumbers: episodeNumbers, order: order)
+            } catch is CancellationError { throw CancellationError() }
+            catch {
+                try Task.checkCancellation()
+                guard self.generation == jobGeneration, self.metadataRevisions[rowID] == revision else { return }
+                let message = self.settings.providerErrorMessage(error, for: request.provider)
+                self.candidateSearchErrors[rowID] = CandidateFailure(request: request, message: message)
+                self.statusMessage = String(localized: "Could not confirm this match. Check the details and try again.")
+                return
+            }
             try Task.checkCancellation()
-            guard self.generation == jobGeneration, self.metadataRevisions[rowID] == revision else { return }
+            guard self.generation == jobGeneration, self.metadataRevisions[rowID] == revision,
+                  self.requestMatchesSettings(request, row: row), self.isCurrentSnapshot(row.snapshot) else { return }
+            let isAnime = candidate.identity.provider == .jikan
             if isAnime, resolved.kind == .episode {
                 self.installAnimeMapping(resolved, source: row)
                 self.statusMessage = String(localized: "Review the anime source episodes and explicitly map the destination season and episode numbers.")
-                onResolved?()
                 return
             }
             let review = CatalogReview(confirmed: resolved, parsed: row.parsed, previous: row.metadata)
             self.metadata[rowID] = review.selection
-            self.metadataRevisions[rowID] = UUID()
+            self.metadataRevisions[rowID] = confirmation
             self.originalProviderMetadata[rowID] = review.provider
+            self.artwork.confirm(candidate, for: row.snapshot, selection: review.selection)
             self.providerURLs[rowID] = candidate.catalogURL
             self.rowErrors[rowID] = nil
             self.rebuildRows()
             self.statusMessage = String(localized: "Metadata selected. Choose Review Changes to inspect filenames and paths before renaming.")
-            await self.presentationTask?.value
-            try Task.checkCancellation()
-            guard self.generation == jobGeneration, self.metadataRevisions[rowID] != revision,
-                  self.rows.first(where: { $0.id == rowID })?.metadata == self.metadata[rowID] else { return }
-            onResolved?()
+            // Confirmation is the commit point. Row rendering can coalesce
+            // asynchronously without reopening a cancellation window.
         }
     }
 
@@ -693,8 +770,7 @@ final class LibraryModel {
             originalProviderMetadata[source.id] = original
             metadataRevisions[source.id] = UUID()
             providerURLs[source.id] = original.catalogURL
-            candidates[source.id] = nil
-            candidateSearchErrors[source.id] = nil
+            clearResults(for: source.id)
             rowErrors[source.id] = nil
             dismissAnimeMapping()
             invalidatePreview()
@@ -1162,6 +1238,7 @@ final class LibraryModel {
         selectionLimitedToImport = selectedFiles != nil
         pendingImport = selectedFiles
         files = []; metadata = [:]; originalProviderMetadata = [:]; metadataRevisions = [:]
+        artwork.reset()
         includedIDs = []; candidates = [:]; candidateSearchErrors = [:]; selection = []; providerURLs = [:]; rowErrors = [:]
         let lease = try await access.acquire(grant.id)
         defer { lease.close() }
@@ -1177,6 +1254,7 @@ final class LibraryModel {
             if metadata.removeValue(forKey: id) != nil { reviewInvalidatedDuringScan = true }
             originalProviderMetadata[id] = nil
             metadataRevisions[id] = nil
+            artwork.discard(id)
             candidates[id] = nil
             candidateSearchErrors[id] = nil
             providerURLs[id] = nil
@@ -1216,6 +1294,11 @@ final class LibraryModel {
         files = result.files
         let currentIDs = Set(files.map(\.id))
         selection.formIntersection(currentIDs)
+        if result.isComplete && recursive {
+            artwork.retainVisibleFiles(currentIDs)
+            candidates = candidates.filter { currentIDs.contains($0.key) }
+            candidateSearchErrors = candidateSearchErrors.filter { currentIDs.contains($0.key) }
+        }
         if let imported {
             // A cancelled scan can be retried with the original identities. A
             // completed scan consumes the request, even when a file went missing.
@@ -1245,93 +1328,95 @@ final class LibraryModel {
         if !result.issues.isEmpty { statusMessage += " · " + result.issues.prefix(3).joined(separator: " ") }
     }
 
-    private func searchRows(_ ids: Set<UUID>, queryOverride: String?, kindOverride: MediaKind? = nil,
-                            artistOverride: String? = nil, albumOverride: String? = nil, yearOverride: String? = nil) {
-        guard !isBusy, !rows.isEmpty, !settings.isSavingCredentials else { return }
+    private func searchRows(_ ids: Set<UUID>, request: CatalogSearchRequest?) {
+        guard !rows.isEmpty, request == nil ? canMatch : canUseCandidateSheet else { return }
         let targets = rows.filter {
             ids.contains($0.id) && $0.snapshot.kind != .sidecar && $0.statusKind != .skipped &&
                 isCurrentSnapshot($0.snapshot) && metadata[$0.id] == $0.metadata
         }
-        guard !targets.isEmpty else { return }
+        guard !targets.isEmpty, request == nil || targets.count == 1 else { return }
         invalidatePreview()
         let jobGeneration = generation
+        let posterSession = settings.showCatalogPosters ? artwork.generation : nil
         let videoProviderID = settings.providerID
         let musicProviderID = settings.musicProviderID
         let language = settings.language
-        for row in targets {
-            candidates[row.id] = nil
-            candidateSearchErrors[row.id] = nil
-            rowErrors[row.id] = nil
-        }
+        for row in targets { clearResults(for: row.id) }
         rebuildRows()
-        runWork {
-            for (index, row) in targets.enumerated() {
+        runWork(onFinish: { self.rebuildRows() }) {
+            let (batch, invalid) = try await self.worker.runCancellable { cancellation in
+                var batch = CatalogSearchBatch()
+                var invalid: [UUID: ProviderError] = [:]
+                for row in targets {
+                    guard !cancellation.isCancelled else { throw CancellationError() }
+                    let provider = row.isMusic ? musicProviderID : videoProviderID
+                    let query: CatalogSearchRequest
+                    do {
+                        query = try request ?? Self.suggestedSearch(for: row, provider: provider, language: language)
+                    } catch let error as ProviderError {
+                        invalid[row.id] = error
+                        continue
+                    }
+                    try batch.append(query, for: row.id)
+                }
+                return (batch, invalid)
+            }
+            try Task.checkCancellation()
+            guard self.generation == jobGeneration else { return }
+            for (id, error) in invalid {
+                let message = error.localizedDescription
+                self.candidateSearchErrors[id] = CandidateFailure(request: nil, message: message)
+            }
+            var matched = 0
+            var paused: [ProviderID: ProviderError] = [:]
+            for (index, group) in batch.groups.enumerated() {
                 try Task.checkCancellation()
                 guard self.generation == jobGeneration else { return }
-                let providerID = row.isMusic ? musicProviderID : videoProviderID
-                let kind = Self.candidateSearchKind(for: row, providerID: providerID, kindOverride: kindOverride)
-                self.statusMessage = "Searching \(providerID.displayName): \(index + 1) of \(targets.count)…"
+                let query = group.request
+                let providerID = query.provider
+                self.statusMessage = String(localized: "Searching \(providerID.displayName) · \(index + 1) of \(batch.groups.count)…")
                 do {
+                    if let failure = paused[providerID] { throw failure }
                     let provider = try await self.settings.provider(providerID)
-                    guard provider.capabilities.mediaKinds.contains(kind) else {
-                        throw AppModelError.message("\(providerID.displayName) does not support this media kind. Choose a compatible provider in Settings.")
-                    }
-                    let query = try Self.candidateSearchQuery(for: row, kind: kind, language: language,
-                        title: queryOverride, artist: artistOverride, album: albumOverride, year: yearOverride)
-                    let result = try await provider.search(query)
                     try Task.checkCancellation()
                     guard self.generation == jobGeneration else { return }
-                    self.candidates[row.id] = result
-                    self.rowErrors[row.id] = result.isEmpty ? "No catalog titles found. Edit the search or enter metadata manually." : nil
+                    let result = try await query.search(using: provider)
+                    try Task.checkCancellation()
+                    guard self.generation == jobGeneration else { return }
+                    self.artwork.register(result, rows: group.fileIDs, session: posterSession)
+                    for id in group.fileIDs {
+                        self.candidates[id] = result
+                        if !result.candidates.isEmpty { matched += 1 }
+                    }
                 } catch is CancellationError { throw CancellationError() }
                 catch {
                     try Task.checkCancellation()
                     guard self.generation == jobGeneration else { return }
+                    if let failure = error as? ProviderError, failure.pausesCatalogBatch { paused[providerID] = failure }
                     let message = self.settings.providerErrorMessage(error, for: providerID)
-                    self.candidateSearchErrors[row.id] = message
-                    self.rowErrors[row.id] = message
+                    for id in group.fileIDs {
+                        self.candidateSearchErrors[id] = CandidateFailure(request: query, message: message)
+                    }
                 }
             }
-            self.rebuildRows()
-            self.statusMessage = "Search finished. Choose a catalog match in the inspector."
+            self.statusMessage = matched > 0
+                ? String(localized: "Search finished. Choose a catalog match in the inspector.")
+                : String(localized: "No matches to review. Check the search details or enter metadata manually.")
         }
     }
 
-    private nonisolated static func candidateSearchQuery(for row: LibraryRow, kind: MediaKind, language: String,
-                                                        title: String?, artist: String?, album: String?, year: String?) throws -> MetadataQuery {
-        let queryYear: Int?
-        if let year {
-            let text = year.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty { queryYear = nil }
-            else {
-                guard let value = Int(text), (1...9999).contains(value) else {
-                    throw AppModelError.message(String(localized: "Enter a year from 1 to 9999, or leave it blank to search without a year."))
-                }
-                queryYear = value
-            }
-        } else { queryYear = row.year }
-        return MetadataQuery(title: title ?? row.title, kind: kind, year: queryYear, language: language,
-            artist: row.isMusic ? queryField(artist ?? row.artist) : nil,
-            album: row.isMusic ? queryField(album ?? row.album) : nil)
-    }
-
-    private nonisolated static func queryField(_ value: String) -> String? {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
-    private nonisolated static func candidateSearchKind(for row: LibraryRow, providerID: ProviderID,
-                                                        kindOverride: MediaKind?) -> MediaKind {
-        if row.isMusic { return .music }
-        if providerID == .jikan {
-            switch kindOverride {
-            case .movie: return .movie
-            case .series, .episode: return .series
-            default: return row.metadata?.confirmed == true && row.metadata?.kind == .movie ? .movie : .series
-            }
+    private nonisolated static func suggestedSearch(for row: LibraryRow, provider: ProviderID,
+                                                    language: String) throws -> CatalogSearchRequest {
+        let kind: MediaKind
+        if row.isMusic { kind = .music }
+        else if provider == .jikan {
+            kind = row.metadata?.confirmed == true && row.metadata?.kind == .movie ? .movie : .series
+        } else {
+            let inferred = row.metadata?.kind ?? row.parsed.kind
+            kind = inferred == .episode || inferred == .series ? .series : .movie
         }
-        let kind = row.metadata?.kind ?? row.parsed.kind
-        return kind == .episode || kind == .series ? .series : .movie
+        return try CatalogSearchRequest(provider: provider, kind: kind, value: row.title, language: language,
+            year: row.year.map(String.init), artist: row.isMusic ? row.artist : nil, album: row.isMusic ? row.album : nil)
     }
 
     private func prepareHistory(_ item: HistoryItem, recovery: RecoveryDirection?) {
@@ -1411,12 +1496,17 @@ final class LibraryModel {
         } catch { errorMessage = error.localizedDescription }
     }
 
-    private func runWork(_ operation: @escaping @MainActor () async throws -> Void) {
-        guard !isBusy else { return }
+    private func runWork(onFinish: (@MainActor () -> Void)? = nil,
+                         _ operation: @escaping @MainActor () async throws -> Void) {
+        guard !isBusy else { onFinish?(); return }
         isBusy = true
         cancellation = FileOperationCancellation()
         workTask = Task {
-            defer { isBusy = false; workTask = nil }
+            defer {
+                isBusy = false
+                workTask = nil
+                onFinish?()
+            }
             do { try await operation() }
             catch is CancellationError { statusMessage = "Cancelled. Existing reviewed metadata is preserved." }
             catch FileSystemError.cancelled { statusMessage = "Cancelled. Existing reviewed metadata is preserved." }
@@ -1430,6 +1520,7 @@ final class LibraryModel {
 
     private func settingsChanged() {
         guard !isApplying else { return }
+        artwork.clearSearchResults()
         candidates = [:]
         candidateSearchErrors = [:]
         rowErrors = [:]
@@ -1459,6 +1550,8 @@ final class LibraryModel {
         let revision = UUID()
         presentationGeneration = revision
         let files = files, metadata = metadata, included = includedIDs, errors = rowErrors
+        let searchFailures = candidateSearchErrors.mapValues(\.message)
+        let emptySearches = Set(candidates.compactMap { $0.value.candidates.isEmpty ? $0.key : nil })
         let fileRevision = fileGeneration
         let urls = providerURLs, policy = settings.namingPolicy, destination = destinationConfiguration
         let sourceRootName = folderURL?.lastPathComponent
@@ -1469,7 +1562,7 @@ final class LibraryModel {
             }
             do {
                 let (updated, index, updatedCounts) = try await worker.run {
-                    let updated = Self.makeRows(files: files, metadata: metadata, included: included, errors: errors, urls: urls, policy: policy, destination: destination, sourceRootName: sourceRootName)
+                    let updated = Self.makeRows(files: files, metadata: metadata, included: included, errors: errors, searchFailures: searchFailures, emptySearches: emptySearches, urls: urls, policy: policy, destination: destination, sourceRootName: sourceRootName)
                     let index = Dictionary(files.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                     var counts: [LibraryFilter: Int] = [.all: updated.count]
                     for row in updated {
@@ -1541,7 +1634,9 @@ final class LibraryModel {
         }
     }
 
-    private nonisolated static func makeRows(files: [FileSnapshot], metadata: [UUID: MetadataSelection], included: Set<UUID>, errors: [UUID: String], urls: [UUID: URL], policy: NamingPolicy, destination: DestinationConfiguration?, sourceRootName: String? = nil) -> [LibraryRow] {
+    private nonisolated static func makeRows(files: [FileSnapshot], metadata: [UUID: MetadataSelection], included: Set<UUID>,
+                                             errors: [UUID: String], searchFailures: [UUID: String], emptySearches: Set<UUID>,
+                                             urls: [UUID: URL], policy: NamingPolicy, destination: DestinationConfiguration?, sourceRootName: String? = nil) -> [LibraryRow] {
         let organization: LibraryOrganizationPlan?
         if let destination, destination.mode == .organizedLibrary, let preset = policy.preset,
            preset == .plex || preset == .jellyfin {
@@ -1607,6 +1702,12 @@ final class LibraryModel {
                 } catch { status = error.localizedDescription; statusKind = .conflict }
             }
             if let error = errors[file.id] { status = error; statusKind = .conflict }
+            else if statusKind == .needsReview {
+                if let failure = searchFailures[file.id] { status = failure }
+                else if emptySearches.contains(file.id) {
+                    status = String(localized: "No catalog titles found. Edit the search or enter metadata manually.")
+                }
+            }
             return LibraryRow(snapshot: file, parsed: parsed, metadata: selection, proposedName: proposed,
                 organizedParent: organization?.requestedPaths[file.id],
                 included: included.contains(file.id), status: status, statusKind: statusKind,

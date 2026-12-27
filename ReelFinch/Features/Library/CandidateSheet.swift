@@ -1,5 +1,6 @@
 import SwiftUI
 import ReelFinchDomain
+import ReelFinchProviders
 
 @MainActor
 struct CandidateSheet: View {
@@ -13,7 +14,6 @@ struct CandidateSheet: View {
     @State private var selectedID: String?
     @State private var searchCancellationRequested = false
     @State private var resolutionRowID: UUID?
-    @State private var resolvedRowID: UUID?
     @State private var sessionIsActive = true
 
     init(row: LibraryRow, model: LibraryModel, reviewRows: [LibraryRow] = []) {
@@ -21,13 +21,14 @@ struct CandidateSheet: View {
         let index = reviewRows.firstIndex(where: { $0.id == row.id })
         _reviewRows = State(initialValue: index == nil ? [row] : reviewRows)
         _reviewIndex = State(initialValue: index ?? 0)
-        _draft = State(initialValue: CandidateSearchDraft(row: row))
+        _draft = State(initialValue: CandidateSearchDraft(row: row, restoring: model.lastCandidateRequest(for: row.id)))
     }
 
     var body: some View {
-        let results = model.candidateRows(for: sourceRow.id, kind: providerID == .jikan ? draft.animeSearchKind : nil)
+        @Bindable var settings = model.settings
+        let results = model.candidateRows(for: sourceRow.id, matching: request)
         let selected = results.first(where: { $0.id == selectedID })
-        let searchError = model.candidateSearchError(for: sourceRow.id)
+        let searchError = model.candidateSearchError(for: sourceRow.id, matching: request)
         let setupMessage = model.settings.providerSetupMessage(for: providerID)
 
         VStack(alignment: .leading, spacing: 0) {
@@ -43,36 +44,41 @@ struct CandidateSheet: View {
             ScrollView {
                 CandidateSearchHeader(row: currentRow, currentPath: model.currentPath(for: currentRow),
                                       provider: providerID, draft: $draft,
-                                      isBusy: model.isBusy, setupMessage: setupMessage,
+                                      isBusy: model.isBusy,
                                       serviceNotice: model.settings.providerServiceNotice(for: providerID),
-                                      isAnimeProvider: providerID == .jikan,
+                                      isAnimeProvider: providerID == .jikan, airedOrder: settings.episodeOrder == .aired,
+                                      showCatalogPosters: $settings.showCatalogPosters, requestIsValid: request != nil,
                                       sourceEpisodesAreValid: parsedAnimeEpisodes != nil, canSearch: canSearch,
-                                      search: search, providerSettings: showProviderSettings)
+                                      search: search)
                     .padding(.horizontal, 24)
                     .padding(.vertical, 16)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .id(sourceRow.id)
             }
+            .id(sourceRow.id)
             .frame(height: 220)
             Divider()
             List(results, selection: $selectedID) { candidate in
-                CandidateResultRow(candidate: candidate)
+                CandidateResultRow(candidate: candidate, store: model.artwork,
+                                   source: model.artwork.source(for: candidate.poster, row: sourceRow.id))
                     .tag(candidate.id)
             }
+            .id(sourceRow.id)
             .frame(minHeight: 100)
             .layoutPriority(1)
             .disabled(model.isBusy)
             .overlay {
                 if results.isEmpty {
-                    CandidateSearchPlaceholder(isBusy: model.isBusy, searchCompleted: model.candidateSearchCompleted(for: sourceRow.id),
+                    CandidateSearchPlaceholder(isBusy: model.isBusy, searchCompleted: model.candidateSearchCompleted(for: sourceRow.id, matching: request),
                                                error: searchError, provider: providerID.displayName,
                                                cancellationRequested: searchCancellationRequested,
-                                               isMusic: currentRow.isMusic, canSearch: canSearch, retry: search)
+                                               isMusic: currentRow.isMusic, canSearch: canSearch, retry: search,
+                                               setupMessage: setupMessage, providerSettings: showProviderSettings)
                 }
             }
             .accessibilityIdentifier("candidateList")
             Divider()
-            CandidateSelectionHost(candidate: selected, searchError: results.isEmpty ? nil : searchError)
+            CandidateSelectionHost(candidate: selected, searchError: results.isEmpty ? nil : searchError,
+                                   store: model.artwork, source: model.artwork.source(for: selected?.poster, row: sourceRow.id))
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
                 .frame(height: 150)
@@ -80,25 +86,15 @@ struct CandidateSheet: View {
             CandidateReviewFooter(isQueue: reviewRows.count > 1, isBusy: model.isBusy,
                                   isResolving: resolutionRowID != nil, cancellationRequested: searchCancellationRequested,
                                   resultsCount: results.count, needsAnimeMapping: needsAnimeSourceEpisodes,
-                                  canChoose: selected != nil && rowIsAvailable && !model.isBusy && resolutionRowID == nil &&
-                                      (!needsAnimeSourceEpisodes || parsedAnimeEpisodes != nil),
+                                  canChoose: selected != nil && canChoose,
                                   close: cancelAndClose, stop: stopSearch, choose: choose)
         }
         .frame(minWidth: 640, idealWidth: 700, minHeight: 600, idealHeight: 680)
-        .onChange(of: providerID) {
+        .onChange(of: model.settings.providerID) { catalogChanged(isMusic: false) }
+        .onChange(of: model.settings.musicProviderID) { catalogChanged(isMusic: true) }
+        .onChange(of: request) {
             selectedID = nil
             searchCancellationRequested = false
-        }
-        .onChange(of: draft) {
-            selectedID = nil
-            searchCancellationRequested = false
-        }
-        .onChange(of: CandidateSearchKind(rowID: sourceRow.id, kind: draft.animeSearchKind)) { previous, current in
-            guard previous.rowID == current.rowID else { return }
-            model.clearCandidateSearch(for: current.rowID)
-        }
-        .onChange(of: model.isBusy) { _, isBusy in
-            if !isBusy { finishResolutionIfReady() }
         }
         .onDisappear { sessionIsActive = false }
     }
@@ -117,15 +113,35 @@ struct CandidateSheet: View {
         currentRow.isMusic ? model.settings.musicProviderID : model.settings.providerID
     }
 
+    private var request: CatalogSearchRequest? {
+        draft.request(provider: providerID, isMusic: currentRow.isMusic, language: model.settings.language)
+    }
+
     private var needsAnimeSourceEpisodes: Bool {
         providerID == .jikan && draft.animeSearchKind == .series
     }
 
     private var canSearch: Bool {
-        rowIsAvailable && !model.isBusy && resolutionRowID == nil && !model.settings.isSavingCredentials &&
+        rowIsAvailable && model.canUseCandidateSheet && resolutionRowID == nil &&
             model.settings.providerSetupMessage(for: providerID) == nil &&
-            !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            (!currentRow.isMusic || draft.yearIsValid)
+            request != nil
+    }
+
+    private var canChoose: Bool {
+        guard canSearch, let request else { return false }
+        guard request.kind == .series else { return true }
+        if needsAnimeSourceEpisodes { return parsedAnimeEpisodes != nil }
+        return model.settings.episodeOrder == .aired && draft.airedEpisodes != nil
+    }
+
+    private func catalogChanged(isMusic: Bool) {
+        for row in reviewRows where row.isMusic == isMusic {
+            savedDrafts[row.id]?.forgetCatalogID()
+        }
+        guard currentRow.isMusic == isMusic else { return }
+        draft.forgetCatalogID()
+        selectedID = nil
+        searchCancellationRequested = false
     }
 
     private var parsedAnimeEpisodes: [Int]? {
@@ -137,14 +153,10 @@ struct CandidateSheet: View {
     }
 
     private func search() {
-        guard canSearch else { return }
+        guard canSearch, let request else { return }
         searchCancellationRequested = false
         selectedID = nil
-        model.searchCandidates(for: sourceRow.id, query: draft.title,
-                               kindOverride: providerID == .jikan ? draft.animeSearchKind : nil,
-                               artist: currentRow.isMusic ? draft.artist : nil,
-                               album: currentRow.isMusic ? draft.album : nil,
-                               year: currentRow.isMusic ? draft.year : nil)
+        model.searchCandidates(for: sourceRow.id, request: request)
     }
 
     private func stopSearch() {
@@ -165,34 +177,23 @@ struct CandidateSheet: View {
     }
 
     private func choose() {
-        guard let selectedID, rowIsAvailable, !model.isBusy, resolutionRowID == nil,
-              model.candidateRows(for: sourceRow.id, kind: providerID == .jikan ? draft.animeSearchKind : nil)
-                .contains(where: { $0.id == selectedID }) else { return }
+        guard canChoose, let request, let selectedID,
+              model.candidateRows(for: sourceRow.id, matching: request).contains(where: { $0.id == selectedID })
+        else { return }
         let rowID = sourceRow.id
         resolutionRowID = rowID
-        resolvedRowID = nil
         searchCancellationRequested = false
-        if needsAnimeSourceEpisodes {
-            guard let sourceNumbers = parsedAnimeEpisodes else { resolutionRowID = nil; return }
-            model.chooseCandidate(selectedID, for: rowID, sourceEpisodeNumbers: sourceNumbers,
-                                  onResolved: { matchResolved(for: rowID) })
-        } else {
-            model.chooseCandidate(selectedID, for: rowID, onResolved: { matchResolved(for: rowID) })
+        let aired = request.kind == .series && !needsAnimeSourceEpisodes ? draft.airedEpisodes : nil
+        let numbers = needsAnimeSourceEpisodes ? parsedAnimeEpisodes : aired?.numbers
+        model.chooseCandidate(selectedID, for: rowID, request: request, season: aired?.season,
+                              episodeNumbers: numbers ?? []) { succeeded in
+            finishResolution(for: rowID, succeeded: succeeded)
         }
-        finishResolutionIfReady()
     }
 
-    private func matchResolved(for rowID: UUID) {
+    private func finishResolution(for rowID: UUID, succeeded: Bool) {
         guard sessionIsActive, resolutionRowID == rowID, sourceRow.id == rowID else { return }
-        resolvedRowID = rowID
-        finishResolutionIfReady()
-    }
-
-    private func finishResolutionIfReady() {
-        guard !model.isBusy else { return }
-        let succeeded = sessionIsActive && resolvedRowID == sourceRow.id && resolutionRowID == sourceRow.id
         resolutionRowID = nil
-        resolvedRowID = nil
         guard succeeded else { return }
         if model.animeMapping != nil || reviewIndex + 1 == reviewRows.count {
             dismiss()
@@ -205,7 +206,7 @@ struct CandidateSheet: View {
         guard sessionIsActive, !model.isBusy, resolutionRowID == nil, reviewRows.indices.contains(index) else { return }
         savedDrafts[sourceRow.id] = draft
         reviewIndex = index
-        draft = savedDrafts[sourceRow.id] ?? CandidateSearchDraft(row: currentRow)
+        draft = savedDrafts[sourceRow.id] ?? CandidateSearchDraft(row: currentRow, restoring: model.lastCandidateRequest(for: sourceRow.id))
         selectedID = nil
         searchCancellationRequested = false
     }
@@ -218,26 +219,60 @@ private struct CandidateSearchDraft: Equatable {
     var year: String
     var animeSearchKind: MediaKind
     var animeSourceEpisodes: String
+    var videoKind: MediaKind
+    var field: CatalogSearchRequest.Field
+    var identifier: String
+    var season: String
+    var episodeNumbers: String
 
-    init(row: LibraryRow) {
+    init(row: LibraryRow, restoring previous: CatalogSearchRequest?) {
         title = row.title
         artist = row.artist
         album = row.album
         year = row.year.map(String.init) ?? ""
+        let inferred = row.metadata?.kind ?? row.parsed.kind
+        videoKind = inferred == .episode || inferred == .series ? .series : .movie
         animeSearchKind = row.metadata?.confirmed == true && row.metadata?.kind == .movie ? .movie : .series
         animeSourceEpisodes = (row.metadata?.anime?.sourceEpisodeNumbers ?? row.parsed.episodes)
             .map(String.init).joined(separator: ", ")
+        season = row.season.map(String.init) ?? ""
+        episodeNumbers = row.episodeNumbers
+        field = .title
+        identifier = ""
+        guard let previous, (previous.kind == .music) == row.isMusic else { return }
+        if previous.provider == .jikan { animeSearchKind = previous.kind }
+        else if !row.isMusic { videoKind = previous.kind }
+        field = previous.field
+        if previous.field == .title {
+            title = previous.value
+            year = previous.year.map(String.init) ?? ""
+            artist = previous.artist ?? ""
+            album = previous.album ?? ""
+        } else {
+            identifier = previous.value
+        }
+    }
+
+    func request(provider: ProviderID, isMusic: Bool, language: String) -> CatalogSearchRequest? {
+        let kind: MediaKind = isMusic ? .music : (provider == .jikan ? animeSearchKind : videoKind)
+        return try? CatalogSearchRequest(provider: provider, kind: kind, field: field,
+            value: field == .title ? title : identifier, language: language, year: year, artist: artist, album: album)
+    }
+
+    mutating func forgetCatalogID() {
+        field = .title
+        identifier = ""
+    }
+
+    var airedEpisodes: AiredEpisodeSelection? {
+        AiredEpisodeSelection(season: season, episodes: episodeNumbers)
     }
 
     var yearIsValid: Bool {
         let value = year.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty || Int(value).map { (1...9999).contains($0) } == true
+        return value.isEmpty || (value.utf8.count <= 4 && value.utf8.allSatisfy { (48...57).contains($0) } &&
+            Int(value).map { (1...9999).contains($0) } == true)
     }
-}
-
-private struct CandidateSearchKind: Equatable {
-    let rowID: UUID
-    let kind: MediaKind
 }
 
 private struct CandidateSearchHeader: View {
@@ -246,70 +281,94 @@ private struct CandidateSearchHeader: View {
     let provider: ProviderID
     @Binding var draft: CandidateSearchDraft
     let isBusy: Bool
-    let setupMessage: String?
     let serviceNotice: String?
     let isAnimeProvider: Bool
+    let airedOrder: Bool
+    @Binding var showCatalogPosters: Bool
+    let requestIsValid: Bool
     let sourceEpisodesAreValid: Bool
     let canSearch: Bool
     let search: () -> Void
-    let providerSettings: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Choose a Match").font(.title2.bold())
-            Text(row.currentName)
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 12) {
+                Text("Choose a Match").font(.title2.bold())
+                Text(provider.displayName).font(.callout).foregroundStyle(.secondary)
+                Spacer(minLength: 6)
+                if isAnimeProvider {
+                    Picker("Anime Search Type", selection: $draft.animeSearchKind) {
+                        Text("Series / Episodes").tag(MediaKind.series)
+                        Text("Movie").tag(MediaKind.movie)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 210)
+                    .disabled(isBusy)
+                    .accessibilityIdentifier("animeSearchType")
+                } else if !row.isMusic {
+                    Picker("Media Type", selection: $draft.videoKind) {
+                        Text("Movie").tag(MediaKind.movie)
+                        Text("TV Series").tag(MediaKind.series)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 180)
+                    .disabled(isBusy)
+                    .accessibilityIdentifier("candidateVideoType")
+                    .onChange(of: draft.videoKind) {
+                        if !CatalogSearchRequest.fields(for: provider, kind: draft.videoKind).contains(draft.field) {
+                            draft.field = .title
+                        }
+                        draft.identifier = ""
+                    }
+                }
+            }
+            Text(row.relativeFolder.isEmpty ? row.currentName : row.relativeFolder + "/" + row.currentName)
                 .font(.system(.callout, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            LabeledContent("Source Path") {
-                Text(currentPath)
-                    .font(.caption.monospaced())
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(currentPath)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(currentPath)
+                .accessibilityIdentifier("candidateRelativePath")
+            CandidateLookupFields(draft: $draft, provider: provider, isMusic: row.isMusic,
+                                  isBusy: isBusy, canSearch: canSearch, search: search)
+            if draft.field == .title && !draft.yearIsValid && !row.isMusic {
+                Label("Enter a year from 1 to 9,999, or leave it blank.", systemImage: "info.circle")
+                    .font(.caption)
+            } else if !requestIsValid && draft.field != .title {
+                Text(draft.field == .imdbID
+                    ? "Enter the IMDb title ID starting with tt. Leave out the web address."
+                    : "Enter only the numeric catalog ID for the selected media type.")
+                    .accessibilityIdentifier("candidateIDGuidance")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if !requestIsValid && !draft.title.isEmpty && draft.yearIsValid {
+                Label("Check the search fields and language. Use a title without a path or web address.", systemImage: "info.circle")
+                    .font(.caption)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            HStack {
-                TextField(row.isMusic ? "Search Track Title" : "Search Movie or Series Title", text: $draft.title)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(search)
-                    .disabled(isBusy)
-                    .help("Search text does not change your confirmed metadata")
-                    .accessibilityIdentifier("candidateSearch")
-                Button("Search", action: search)
-                    .disabled(!canSearch)
+            if !isAnimeProvider && !row.isMusic {
+                HStack(spacing: 8) {
+                    Toggle("Show posters", isOn: $showCatalogPosters)
+                        .accessibilityIdentifier("candidateShowPosters")
+                        .disabled(isBusy)
+                    Text("Load artwork from \(provider.displayName) for catalog matches. Posters stay in memory.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if draft.videoKind == .series {
+                    CandidateEpisodeFields(draft: $draft, isBusy: isBusy, airedOrder: airedOrder)
+                }
             }
             if row.isMusic {
                 CandidateMusicSearchFields(draft: $draft, isBusy: isBusy, search: search)
-                Text("These fields only change the search. Choosing an exact match confirms its catalog metadata, not the text you enter here. Leave an optional field blank to remove that search constraint.")
+                Text("Leave an optional field blank to remove that search constraint.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if isAnimeProvider {
-                Picker("Anime Search Type", selection: $draft.animeSearchKind) {
-                    Text("Series / Episodes").tag(MediaKind.series)
-                    Text("Movie").tag(MediaKind.movie)
-                }
-                .pickerStyle(.segmented)
-                .disabled(isBusy)
-                .accessibilityIdentifier("animeSearchType")
-            }
-            LabeledContent("Metadata Provider", value: provider.displayName)
-                .font(.callout)
-            Text("Only this provider receives your search. Your naming profile controls the filename after you choose a match.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if let setupMessage {
-                HStack(alignment: .top) {
-                    Label(setupMessage, systemImage: "info.circle")
-                        .font(.caption)
-                    Spacer()
-                    Button("Provider Settings…", action: providerSettings)
-                        .disabled(isBusy)
-                }
-            } else if provider == .iTunes || provider == .jikan {
+            if provider == .iTunes || provider == .jikan {
                 Label("No account or API key needed.", systemImage: "checkmark.circle")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -344,13 +403,109 @@ private struct CandidateSearchHeader: View {
                 Text("Choose the exact MyAnimeList movie entry and release year. A year in the filename does not establish whether the file is a movie or an episode.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            } else if let season = row.season {
-                LabeledContent("Episode Mapping", value: String(localized: "Season \(season) · Episodes \(row.episodeNumbers)"))
-                    .font(.callout)
-                Text("These season and episode numbers do not establish a catalog or episode order. Check them against \(provider.displayName)'s aired order before choosing a match, especially for files renamed with another catalog.")
+            } else if draft.field == .title {
+                Text("Only this catalog receives the title, optional year and language. Your naming profile still controls the filename.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text("Every listed episode must exist in that aired order. DVD and anime absolute numbering are not converted; verify the mapping manually when they differ.")
+            } else {
+                Text("This lookup uses the ID and media type. Your filename and inferred title stay on this Mac.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            LabeledContent("Source Path") {
+                Text(currentPath)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(currentPath)
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct CandidateLookupFields: View {
+    @Binding var draft: CandidateSearchDraft
+    let provider: ProviderID
+    let isMusic: Bool
+    let isBusy: Bool
+    let canSearch: Bool
+    let search: () -> Void
+
+    private var isVideoCatalog: Bool { provider == .tmdb || provider == .tvdb }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if isVideoCatalog {
+                Picker("Search By", selection: $draft.field) {
+                    ForEach(CatalogSearchRequest.fields(for: provider, kind: draft.videoKind), id: \.self) { field in
+                        switch field {
+                        case .title: Text("Title").tag(field)
+                        case .recordID: Text("\(provider.displayName) ID").tag(field)
+                        case .imdbID: Text("IMDb ID").tag(field)
+                        case .tvdbID: Text("TheTVDB ID").tag(field)
+                        }
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 132)
+                .accessibilityIdentifier("candidateSearchBy")
+                .onChange(of: draft.field) { draft.identifier = "" }
+            }
+            if draft.field == .title {
+                TextField(isMusic ? "Search Track Title" : "Search Movie or Series Title", text: $draft.title)
+                    .help("Search text does not change your confirmed metadata")
+                    .accessibilityIdentifier("candidateSearch")
+                if !isMusic {
+                    TextField("Any Year", text: $draft.year)
+                        .accessibilityLabel("Year Search")
+                        .accessibilityIdentifier("candidateYearSearch")
+                        .frame(width: 82)
+                }
+            } else {
+                TextField(draft.field == .imdbID ? "IMDb Title ID" : "Numeric Catalog ID", text: $draft.identifier)
+                    .accessibilityIdentifier("candidateRecordID")
+                    .accessibilityLabel("Catalog ID")
+            }
+            Button("Search", action: search)
+                .disabled(!canSearch)
+                .accessibilityIdentifier("runCandidateSearch")
+        }
+        .textFieldStyle(.roundedBorder)
+        .onSubmit(search)
+        .disabled(isBusy)
+    }
+}
+
+private struct CandidateEpisodeFields: View {
+    @Binding var draft: CandidateSearchDraft
+    let isBusy: Bool
+    let airedOrder: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text("Aired Season")
+                TextField("Season", text: $draft.season)
+                    .frame(width: 70)
+                    .accessibilityIdentifier("candidateSeason")
+                Text("Episodes")
+                TextField("Separate numbers with commas", text: $draft.episodeNumbers)
+                    .accessibilityIdentifier("candidateEpisodes")
+            }
+            .textFieldStyle(.roundedBorder)
+            .disabled(isBusy)
+            if !airedOrder {
+                Label("Choose aired order in Settings before using a series match.", systemImage: "info.circle")
+                    .font(.caption)
+            } else if draft.airedEpisodes == nil {
+                Text("Enter a season from 0 to 9,999 and up to 100 distinct episodes from 1 to 9,999.")
+                    .accessibilityIdentifier("candidateEpisodeGuidance")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Check these numbers against the catalog’s aired order. Season 0 is for specials.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -442,6 +597,8 @@ private struct CandidateReviewNavigation: View {
 private struct CandidateSelectionHost: View {
     let candidate: CandidateRow?
     let searchError: String?
+    let store: WorkspaceArtwork
+    let source: ArtworkSource?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -453,7 +610,14 @@ private struct CandidateSelectionHost: View {
                     .help(searchError)
             }
             if let candidate {
-                CandidateSelectionDetails(candidate: candidate)
+                HStack(alignment: .top, spacing: 14) {
+                    if let source {
+                        PosterPreviewButton(store: store, source: source, title: candidate.title,
+                                            width: searchError == nil ? 76 : 52)
+                    }
+                    CandidateSelectionDetails(candidate: candidate)
+                }
+                .id(candidate.id)
             } else {
                 Text("Select a catalog result to inspect its exact identity before using the match.")
                     .font(.callout)
@@ -483,6 +647,7 @@ private struct CandidateReviewFooter: View {
                 else { Text("Cancel") }
             }
             .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier("closeCandidateReview")
             .help("Close match review; unresolved files keep their current metadata")
             if isBusy {
                 ProgressView().controlSize(.small)
@@ -529,6 +694,8 @@ private struct CandidateSearchPlaceholder: View {
     let isMusic: Bool
     let canSearch: Bool
     let retry: () -> Void
+    let setupMessage: String?
+    let providerSettings: () -> Void
 
     var body: some View {
         ScrollView {
@@ -539,6 +706,17 @@ private struct CandidateSearchPlaceholder: View {
                     else { Text("Searching \(provider)…").font(.headline) }
                     Text("Your reviewed metadata stays available while the catalog responds.")
                         .foregroundStyle(.secondary)
+                } else if let setupMessage {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label(setupMessage, systemImage: "info.circle")
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Provider Settings…", action: providerSettings)
+                            .accessibilityIdentifier("candidateProviderSettings")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
                 } else if let error {
                     ContentUnavailableView("Search Needs Attention", systemImage: "magnifyingglass",
                                            description: Text(error))
@@ -575,22 +753,38 @@ private struct CandidateSearchPlaceholder: View {
 
 private struct CandidateResultRow: View {
     let candidate: CandidateRow
+    let store: WorkspaceArtwork
+    let source: ArtworkSource?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(candidate.title).font(.headline)
-            Text(candidate.subtitle).foregroundStyle(.secondary)
-            if let overview = candidate.overview {
-                Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        HStack(alignment: .top, spacing: 12) {
+            if let source {
+                PosterTile(store: store, source: source, width: 48)
+                    .accessibilityHidden(true)
             }
-            if let url = candidate.catalogURL {
-                Link(candidate.providerLabel, destination: url).font(.caption)
-            } else {
-                Text(candidate.providerLabel).font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(candidate.title).font(.headline).lineLimit(2).help(candidate.title)
+                Text(candidate.subtitle).foregroundStyle(.secondary).lineLimit(2).help(candidate.subtitle)
+                if let overview = candidate.overview {
+                    Text(overview).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                HStack(spacing: 6) {
+                    if let url = candidate.catalogURL {
+                        Link(candidate.providerLabel, destination: url)
+                    } else {
+                        Text(candidate.providerLabel).foregroundStyle(.secondary)
+                    }
+                    if candidate.identity.kind != .music {
+                        Text(candidate.identity.recordID).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                }
+                .font(.caption)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.vertical, 6)
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 }
@@ -601,7 +795,7 @@ private struct CandidateSelectionDetails: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Selected Catalog Record").font(.headline)
+                Text(candidate.title).font(.headline).lineLimit(1).help(candidate.title)
                 Spacer()
                 if let url = candidate.catalogURL {
                     Link(destination: url) { Text("View on \(candidate.providerLabel)") }
@@ -609,10 +803,10 @@ private struct CandidateSelectionDetails: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
+                    CatalogRecordDetails(identity: candidate.identity, music: candidate.music)
                     if let overview = candidate.overview {
                         Text(overview).font(.callout)
                     }
-                    CatalogRecordDetails(identity: candidate.identity, music: candidate.music)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)

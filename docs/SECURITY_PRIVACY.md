@@ -19,8 +19,12 @@ Resolve security-scoped bookmarks, refresh stale grants while authorised, balanc
 | Match through iTunes/MusicBrainz | Selected textual title/artist/album and catalog identifiers; MusicBrainz additionally receives the deliberately configured contact in its User-Agent | Audio bytes, full local paths, tags not explicitly entered as query metadata, bookmarks |
 | Match through Jikan/MyAnimeList | Selected anime search title and exact entry/episode identifiers; no account credential | Full local paths, media bytes, destination layout and user-reviewed server mapping |
 | Fetch catalog details | Provider record ID and requested locale | Local media file content |
+| Show online movie and TV posters, off by default | Selected image path and rendition to the catalog’s HTTPS artwork host | API key, session token, local paths, media, directory listings and file IDs |
+| Choose a local poster | Nothing | Only the explicitly selected image is read. The decoded preview is held in memory for this workspace. |
 | Preview/apply/undo | Nothing | Exact paths, naming plan, identity checks, journal |
 | Optional diagnostic export | No automatic upload | Locally previewed and saved diagnostic file |
+
+With online posters enabled, displaying a result, reviewed video or larger preview can request its image. Turning the preference off cancels outstanding image requests and drops the current online image cache. Local poster selections stay available. For offline work, leave online posters off and use manual metadata. The [artwork review](CATALOG_ARTWORK.md) describes the limits and approval boundaries.
 
 Providers inherently receive the network request and IP address. Do not describe metadata matching as fully offline. Initial folder selection does not trigger matching. Explain the selected provider and request data when credentials are configured and beside the matching action; do not require a repetitive consent modal for every ordinary query.
 

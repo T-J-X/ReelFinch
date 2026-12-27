@@ -47,6 +47,21 @@ Provider choices identify the content; naming profiles format its filename. Sele
 
 When TMDb or TheTVDB is selected, the workspace and **Settings → Providers** show the saved TV order, including **DVD** or **Absolute**. Their title searches remain available, but resolving an episode match requires **Aired**. Choose **Use Aired** explicitly, then search again for a new aired match. Existing matches retain their catalog and numbering. Other numbering can be entered manually; it is never silently converted to aired order.
 
+## Review movie and TV artwork
+
+In this source candidate, **Choose Match…** opens the current file without starting a search. Check the folder and filename, choose **Movie** or **TV Series**, then select a search method. A title search can use a year. Leave the year blank to remove that constraint. A record lookup sends the selected identifier without the guessed title. A numeric ID belongs to the selected service and media type.
+
+| Selected catalog | Movie | TV series |
+| --- | --- | --- |
+| TMDb | Title, TMDb ID, IMDb ID | Title, TMDb ID, IMDb ID, TheTVDB series ID |
+| TheTVDB | Title, TheTVDB ID, IMDb ID | Title, TheTVDB ID, IMDb ID |
+
+Turn on **Show posters** here or **Show movie and TV posters** in **Settings → Providers** to allow online artwork. Select a result to inspect its catalog record. Click its thumbnail for a larger preview and source credit. If a poster is missing, compare the record ID, title, release year and description. An image alone never confirms a match.
+
+For a series, check **Aired Season** and **Episodes** against the selected provider. Use season 0 for specials and a comma-separated list for a multi-episode file. **Use This Match** resolves the episodes and updates only the current file. Check the proposed filename and destination, then inspect **Review Changes** before applying anything.
+
+For an offline image, select a video in the file table and click **Choose Local Poster…** in the inspector. Select one downloaded JPEG, PNG or WebP, review it and choose **Use Poster**. A local image takes precedence. **Remove Local Poster** releases the selection and reveals an eligible online poster if enabled. These display choices last for the workspace session. They do not add image files, edit tags or enter the rename plan.
+
 ## Identify anime with Jikan
 
 **Service notice, 30 September 2026:** Jikan has announced public-host retirement. [Dates and source](research/2026-09-30/JIKAN_SERVICE_NOTICE.md). The current adapter is unchanged; use **Edit Metadata…** for manual anime naming when lookup is unavailable. No catalog switches automatically.

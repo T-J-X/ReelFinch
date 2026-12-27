@@ -12,12 +12,13 @@ struct LibraryInspector: View {
                 if model.selection.count > 1 {
                     Label("\(model.selection.count) Files Selected", systemImage: "doc.on.doc")
                         .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
                     Text("Selection lets you inspect files. Inclusion determines which files enter the review.")
                         .foregroundStyle(.secondary)
                     Text("Include and Exclude affect every selected file, including files hidden by search or filters.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    HStack(spacing: 8) {
+                    InspectorActionRow {
                         Button("Include Selected") { model.includeSelection(true) }
                             .disabled(model.isBusy)
                         Button("Exclude Selected") { model.includeSelection(false) }
@@ -33,6 +34,9 @@ struct LibraryInspector: View {
                         .accessibilityIdentifier("inspectorBatchEdit")
                     }
                 } else if let row = model.selectedRow {
+                    InspectorFileHeader(model: model, row: row)
+                    LocalPosterControls(model: model, row: row)
+                        .id(row.id)
                     InspectorFileDetails(row: row, currentPath: model.currentPath(for: row))
                     if !model.visibleRows.contains(where: { $0.id == row.id }) {
                         Label("This selected file is hidden by the current search or filters. Its inclusion is unchanged.", systemImage: "line.3.horizontal.decrease.circle")
@@ -46,6 +50,10 @@ struct LibraryInspector: View {
                         .help("Included files enter the review even when hidden by a filter.")
                     Divider()
                     InspectorMatchDetails(row: row)
+                        .labeledContentStyle(InspectorFactStyle())
+                    InspectorMetadataSource(row: row)
+                        .labeledContentStyle(InspectorFactStyle())
+                    Divider()
                     InspectorMetadataActions(model: model, row: row, editingRow: $editingRow, candidateRow: $candidateRow)
                     if row.metadata?.anime != nil {
                         Button("Review Anime Mapping…") { model.prepareAnimeMapping(row.id) }
@@ -63,18 +71,10 @@ struct LibraryInspector: View {
                     }
                     Divider()
                     InspectorNamingDetails(settings: model.settings, isMusic: row.isMusic)
-                    Divider()
-                    Label(row.status, systemImage: row.statusKind.symbol)
-                        .font(.callout)
-                    if !row.evidence.isEmpty {
-                        Text(row.evidence)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
                 } else {
                     Label("File Details", systemImage: "info.circle")
                         .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
                     Text("Select a movie, TV episode, or music file to compare names and review its metadata. Check files to include them in the rename review.")
                         .foregroundStyle(.secondary)
                 }
@@ -86,19 +86,83 @@ struct LibraryInspector: View {
     }
 }
 
+private struct InspectorActionRow<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { content() }
+            VStack(alignment: .leading, spacing: 8) { content() }
+        }
+    }
+}
+
+private struct InspectorFactStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                configuration.label.foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                configuration.content
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                configuration.label.foregroundStyle(.secondary)
+                configuration.content
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+@MainActor
+private struct InspectorFileHeader: View {
+    let model: LibraryModel
+    let row: LibraryRow
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            InspectorArtwork(model: model, row: row)
+            VStack(alignment: .leading, spacing: 5) {
+                Label(row.kindLabel, systemImage: row.mediaSymbol)
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                if let metadata = row.metadata, metadata.kind == .movie || metadata.kind == .episode {
+                    // The full, selectable title is in the metadata fields below the comparison.
+                    Text(metadata.title)
+                        .font(.body.weight(.medium))
+                        .lineLimit(3)
+                        .help(metadata.title)
+                    if case .catalog = metadata.provenance {
+                        Text(row.matchLabel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if row.statusKind == .needsReview || row.proposedName != nil {
+                    Label(row.status, systemImage: row.statusKind.symbol)
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 private struct InspectorFileDetails: View {
     let row: LibraryRow
     let currentPath: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Label(row.kindLabel, systemImage: row.mediaSymbol)
-                .font(.headline)
             FilenameChangeView(currentName: row.currentName, proposedName: row.proposedName, unavailableReason: row.statusKind == .needsReview ? nil : row.status)
             if !row.relativeFolder.isEmpty {
                 Label(row.relativeFolder, systemImage: "folder")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
             VStack(alignment: .leading, spacing: 4) {
@@ -135,7 +199,9 @@ private struct InspectorMatchDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("Metadata").font(.headline)
+            Text("Metadata")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
             if (row.metadata?.kind ?? row.parsed.kind) == .episode {
                 InspectorMetadataField(title: "Series", value: row.title)
             } else {
@@ -153,7 +219,14 @@ private struct InspectorMatchDetails: View {
             if (row.metadata?.kind ?? row.parsed.kind) == .episode {
                 LabeledContent(row.metadata?.anime == nil ? "Season" : "Target Season", value: row.season.map(String.init) ?? "Unknown")
                 LabeledContent(row.metadata?.anime == nil ? "Episodes" : "Target Episodes", value: row.episodeNumbers.isEmpty ? "Unknown" : row.episodeNumbers)
-                InspectorMetadataField(title: "Episode Titles", value: row.episodeTitle)
+                if let episodes = row.metadata?.episodes, episodes.count > 1 {
+                    // An untitled episode must keep its place beside the other reviewed numbers.
+                    ForEach(episodes, id: \.number) { episode in
+                        InspectorMetadataField(title: "Episode \(episode.number) Title", value: episode.title ?? "")
+                    }
+                } else {
+                    InspectorMetadataField(title: "Episode Titles", value: row.episodeTitle)
+                }
                 if let metadata = row.metadata {
                     LabeledContent("Episode Order") {
                         if case .catalog(let identity, _) = metadata.provenance,
@@ -185,34 +258,80 @@ private struct InspectorMatchDetails: View {
                 if !row.edition.isEmpty { InspectorMetadataField(title: "Edition", value: row.edition) }
                 if !row.part.isEmpty { LabeledContent("Part", value: row.part) }
             }
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Metadata Source").foregroundStyle(.secondary)
-                if row.metadata == nil {
-                    Text("Filename inference only")
-                } else {
-                    Text(row.matchLabel)
-                    if let metadata = row.metadata, !metadata.overrides.isEmpty {
-                        Text("Includes your reviewed edits.")
-                    }
-                }
-            }
-            .font(.caption)
-            .fixedSize(horizontal: false, vertical: true)
-            if let metadata = row.metadata, case .catalog(let identity, _) = metadata.provenance {
-                CatalogRecordDetails(identity: identity, music: metadata.music, showsMusicPositions: false)
-            }
-            if let url = row.providerURL {
-                Link("Open on Provider", destination: url)
-            }
         }
         .font(.callout)
         .textSelection(.enabled)
     }
 }
 
+private struct InspectorMetadataSource: View {
+    let row: LibraryRow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("Metadata Source")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            if let metadata = row.metadata {
+                switch metadata.provenance {
+                case .manual:
+                    Text("Manual Metadata")
+                case .catalog(let identity, let retrievedAt):
+                    CatalogRecordDetails(identity: identity, music: metadata.music, showsMusicPositions: false)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("inspectorCatalogRecord")
+                    LabeledContent("Retrieved") {
+                        Text(retrievedAt, format: .dateTime.year().month().day().hour().minute())
+                    }
+                    .font(.caption)
+                    if let url = row.providerURL {
+                        Link("Open on Provider", destination: url)
+                    }
+                }
+                if !metadata.overrides.isEmpty {
+                    InspectorMetadataOverrides(edits: metadata.overrides)
+                }
+            } else {
+                Text("Filename inference only")
+            }
+            if !row.evidence.isEmpty {
+                Text(row.evidence)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("inspectorMetadataEvidence")
+            }
+        }
+        .font(.callout)
+    }
+}
+
+private struct InspectorMetadataOverrides: View {
+    let edits: [String: String]
+
+    private var fields: [ReviewedMetadataOverride] {
+        edits.sorted { $0.key < $1.key }
+            .map { ReviewedMetadataOverride(field: $0.key, value: $0.value) }
+    }
+
+    var body: some View {
+        DisclosureGroup("Retained Manual Edits") {
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(fields) { field in
+                    InspectorMetadataField(title: field.label, value: field.value, emptyValue: "Cleared by You")
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .accessibilityIdentifier("inspectorMetadataOverrides")
+    }
+}
+
 private struct InspectorMetadataField: View {
     let title: LocalizedStringResource
     let value: String
+    var emptyValue: LocalizedStringResource = "Unknown"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -220,7 +339,7 @@ private struct InspectorMetadataField: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             if value.isEmpty {
-                Text("Unknown")
+                Text(emptyValue)
                     .foregroundStyle(.secondary)
             } else {
                 Text(value)
@@ -258,12 +377,14 @@ private struct InspectorMetadataActions: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Button("Choose Match…") { candidateRow = row }
-                .accessibilityIdentifier("chooseMatch")
-            Button("Edit Metadata…") { editingRow = row }
-                .help("Enter metadata manually without a catalog or internet connection")
-                .accessibilityLabel("Edit Metadata")
-                .accessibilityIdentifier("editMetadata")
+            InspectorActionRow {
+                Button("Choose Match…") { candidateRow = row }
+                    .accessibilityIdentifier("chooseMatch")
+                Button("Edit Metadata…") { editingRow = row }
+                    .help("Enter metadata manually without a catalog or internet connection")
+                    .accessibilityLabel("Edit Metadata")
+                    .accessibilityIdentifier("editMetadata")
+            }
             Text("Manual metadata works offline for every media type.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -285,7 +406,9 @@ private struct InspectorNamingDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("Filename Style").font(.headline)
+            Text("Filename Style")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
             Text(settings.namingProfile.displayName)
             Text("The naming style formats reviewed metadata independently of the catalog.")
                 .font(.caption)
@@ -316,13 +439,16 @@ private struct InspectorSidecars: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("Associated Files").font(.headline)
+            Text("Associated Files")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
             Text(isIncluded ? "Included with this video in the review. Language and subtitle flags are preserved." : "Check this video to include these associated files in the review. Language and subtitle flags are preserved.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             ForEach(names, id: \.self) { name in
                 Label(name, systemImage: "captions.bubble")
                     .font(.system(.caption, design: .monospaced))
+                    .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
         }

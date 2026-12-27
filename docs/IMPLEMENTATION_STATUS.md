@@ -2,7 +2,21 @@
 
 > **26 December 2026.** See the [cloud handoff](CLOUD_HANDOFF.md) for the reviewed source and current verification. The recovered `Info.plist` declares 0.1.14 (15). The earlier Mac results below apply only to their recorded inputs. No current Mac build or installer has been verified.
 
-## Cloud review — 26 December 2026
+## Catalog and artwork review · 26 December 2026
+
+The isolated review branch `review/reelfinch-catalog-workflows` starts at signed GitHub main `3e333468d03ca33533112a7616e8025b44613e91`. The [catalog and artwork guide](CATALOG_ARTWORK.md) covers the new controls, privacy boundary and native acceptance steps. This is a source candidate for owner review.
+
+| Check | Observed on Debian 13 x86_64 with Swift 6.4.4 |
+| --- | --- |
+| `swift test --package-path Packages/ReelFinchKit` | 353 portable test functions passed. |
+| `./scripts/check_portable.sh debug` and `./scripts/check_portable.sh release` | Clean builds passed all 353 in each configuration with warnings as errors. The totals are 233 Domain, 89 Providers and 31 FileSystem. |
+| Source verification | Both scripts checked the shared scheme, plists, Xcode project, 1,079 English entries and 28 image references in 12 manifests. All 135 Swift sources also passed syntax parsing with `-target arm64-apple-macosx15.7`. |
+| Search grouping | An isolated Release harness ran the real filename parser and request grouping over 10,000 synthetic episodes from 100 series. All 10,000 IDs retained their correct series and order. The measured section took 2.95 seconds on this host. No disk scan, UI, network or Apple Silicon timing is implied. |
+| `./scripts/build.sh -configuration Release -jobs 1` | Exit 127 at line 4. This cloud host has no `xcodebuild` or Apple SDK. |
+
+The added checks cover wrong and duplicate catalog IDs, privacy and cancellation, credential-free artwork transport, multiple waiters, invalidated caches, retry after bad data, source identity, aired numbering and the production Plex/Jellyfin planners. Four new XCUITests and six native decoder tests await a Mac. The production URL session, SwiftUI layout, VoiceOver, ImageIO, sandbox, Keychain, APFS and distribution gates remain open. No live accounts, user media or newly sourced image assets were used.
+
+## Earlier cloud review — 26 December 2026
 
 **Source only, awaiting native qualification.** The isolated branch `cloud/reliable-rename-organize` began at local Drive snapshot `30e8e66e26e49dd4524cbb85ce7261be734d1a7d`. The tested app and package revision is `b57d53e836dc47717fe8ade06a9a37c966c893b4`. The source declares 0.1.14 (15). The 17 October 1.0 (16) report cannot establish an executable version for this checkout. The [handoff](CLOUD_HANDOFF.md) records source inventory, version reconciliation, changed workflows, limits and exact Mac checks.
 

@@ -124,7 +124,7 @@ Translate failures into actionable states: missing credential, invalid credentia
 
 Store catalog keys, optional TVDB PINs and session tokens in Keychain using a ReelFinch-specific service name and provider/role account identifier. Disabling a provider stops new requests; removing credentials deletes its Keychain items and in-memory session. Do not ship a developer-owned secret in the binary or ask users to paste keys into a chat, project file or terminal command.
 
-Only contact configured official HTTPS catalog origins. If a response or redirect changes origin, do not forward authorization headers. Cap response sizes and redact authentication fields from logs. If artwork is added later, fetch only documented provider image origins and treat artwork as a separate opt-in bandwidth and caching decision.
+Only contact configured official HTTPS catalog origins. If a response or redirect changes origin, do not forward authorization headers. Cap response sizes and redact authentication fields from logs. Movie and TV artwork is separately opt-in. The provider returns a path or URL with a catalog record. The image loader accepts only checked TMDb or TheTVDB poster locations and rejects redirects. See [catalog and artwork review](CATALOG_ARTWORK.md) for cache scope, source controls and native checks.
 
 First-release network payloads contain title search text, useful year/episode context, language preferences and provider IDs. Media bytes, subtitle text, folder paths and directory listings are never uploaded. Tell users this beside provider configuration. Local diagnostics should avoid filenames by default; an explicit exported diagnostic bundle must show its contents before sharing.
 

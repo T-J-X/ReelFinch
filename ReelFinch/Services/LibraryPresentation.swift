@@ -88,6 +88,7 @@ struct LibraryRow: Identifiable, Sendable {
 
 struct CandidateRow: Identifiable, Sendable {
     let id: String
+    let poster: CatalogPoster?
     let identity: CatalogIdentity
     let music: MusicMetadata?
     let title: String
@@ -99,6 +100,7 @@ struct CandidateRow: Identifiable, Sendable {
 
     init(_ candidate: MetadataCandidate, id: String) {
         self.id = id
+        poster = candidate.poster
         identity = candidate.identity
         music = candidate.music
         title = candidate.title

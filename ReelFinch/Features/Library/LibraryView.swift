@@ -27,10 +27,11 @@ private enum LibrarySheet: Identifiable {
         }
     }
 
-    var editsFileMetadata: Bool {
+    var fileEditor: LibraryModel.FileEditor? {
         switch self {
-        case .manual, .candidates: true
-        default: false
+        case .manual: .manual
+        case .candidates: .candidates
+        default: nil
         }
     }
 
@@ -151,7 +152,7 @@ struct LibraryView: View {
             if case .workspace(let filter) = value { model.filter = filter }
         }
         .onChange(of: sheet?.id, initial: true) { _, _ in
-            if let sheet { model.isEditingFileMetadata = sheet.editsFileMetadata }
+            if let sheet { model.fileEditor = sheet.fileEditor }
         }
         .onChange(of: model.previewPlan != nil, initial: true) { _, available in
             if available, let plan = model.previewPlan { present(.review(plan.id)) }
@@ -197,7 +198,7 @@ struct LibraryView: View {
             Text(model.errorMessage ?? "")
         }
         .onDisappear {
-            model.isEditingFileMetadata = false
+            model.fileEditor = nil
         }
         .frame(minWidth: 900, minHeight: 652)
     }
@@ -240,7 +241,7 @@ struct LibraryView: View {
     private func present(_ route: LibrarySheet) {
         guard sheet?.id != route.id, pendingSheet?.id != route.id else { return }
         if presentedSheet == nil && !isDismissingSheet {
-            model.isEditingFileMetadata = route.editsFileMetadata
+            model.fileEditor = route.fileEditor
             presentedSheet = route
             sheet = route
         } else {
@@ -267,7 +268,7 @@ struct LibraryView: View {
         sheet = nil
         switch dismissed {
         case .manual, .candidates:
-            model.isEditingFileMetadata = false
+            model.fileEditor = nil
         case .namePreview(let preview) where model.namePreview === preview:
             model.dismissNamePreview()
         case .batchMetadata(let batch) where model.batchMetadata === batch:
