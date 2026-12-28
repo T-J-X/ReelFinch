@@ -8,7 +8,7 @@ ReelFinch checks the TMDb token and TheTVDB key independently. A Keychain error 
 
 ## Jikan and existing MyAnimeList matches
 
-ReelFinch disabled Jikan search and connection tests after the [announced 1 October 2026 public API cutoff](research/2026-09-30/JIKAN_SERVICE_NOTICE.md). This is an application decision based on the announcement. No live shutdown test was performed. The app preserves a stored Jikan preference and directs users to **Edit Metadata…** or an explicit video catalog change. Music-only selections can still use their own provider.
+ReelFinch disabled Jikan search and connection tests after the [announced 1 October 2026 public API cutoff](research/2026-09-30/JIKAN_SERVICE_NOTICE.md). The [maintainer later confirmed](https://github.com/jikan-me/jikan-rest/issues/613) on 10 October that the public API was discontinued on 1 October 2026. The application decision is based on that announcement; no live shutdown test was performed. The app preserves a stored Jikan preference and directs users to **Edit Metadata…** or an explicit video catalog change. Music-only selections can still use their own provider.
 
 The default `JikanProvider()` creates no client. The built-in HTTP transport rejects the former host before sending a request. A package-only fixture initializer retains offline v4 decoding tests for entry details, episode facts and typed failures. No alternative endpoint or automatic fallback is configured.
 

@@ -56,3 +56,7 @@ urllib.request.urlopen(
 The clock tool reported **2026-09-30 06:53:02 UTC** at the retrieval-record step. Earlier web calls were on this same research date; their exact wall-clock instants were not separately recorded.
 
 No `api.jikan.moe` catalog endpoint was requested. The existing [JikanProvider.swift](../../../Packages/ReelFinchKit/Sources/ReelFinchProviders/JikanProvider.swift) still points to its approved public origin. The historical adapter HTTP 504 remains historical, and this notice does not prove its cause. Production availability and a future provider decision remain open.
+
+## Follow-up: maintainer confirmation, 27 December 2026
+
+The [maintainer-authored issue #613](https://github.com/jikan-me/jikan-rest/issues/613), opened 10 October 2026, confirms public API discontinuation on 1 October 2026. This supersedes the earlier prospective timeline above without changing its historical retrieval record. No live API request was made for this follow-up. ReelFinch now disables production Jikan queries, preserves existing reviewed MyAnimeList provenance and supports manual naming. The offline fixture adapter does not qualify a replacement service, and no automatic fallback is configured.

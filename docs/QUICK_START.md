@@ -82,7 +82,7 @@ If a movie’s IMDb ID conflicts with its TMDb detail, recheck the ID and search
 
 For a new file, use **Edit Metadata…** to enter the film or episode details offline, or choose TMDb or TheTVDB in **Settings → Providers**. Verify the series premiere year and the episode order used by your library. A filename such as `012.mkv` does not establish a season.
 
-If your previous choice was Jikan, ReelFinch keeps that preference visible. Search is disabled following the [announced retirement](research/2026-09-30/JIKAN_SERVICE_NOTICE.md). No query is sent elsewhere. Select only music files to search their separate catalog.
+If your previous choice was Jikan, ReelFinch keeps that preference visible. Search is disabled following the [maintainer-confirmed retirement](research/2026-09-30/JIKAN_SERVICE_NOTICE.md) on 1 October 2026. No query is sent elsewhere. Select only music files to search their separate catalog.
 
 For a workspace match with MyAnimeList entry numbers, choose **Anime Mapping…**. Check the target series, premiere year, season and one number per source episode against your library. Confirm the mapping after each change. Missing, duplicate or descending numbers block confirmation. Title overrides and explicit clears stay with the source episode.
 
