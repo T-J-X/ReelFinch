@@ -1,6 +1,12 @@
 # ReelFinch cloud handoff
 
-## Workspace and subtitle review · 28 December 2026
+## Current signed source · 28 December 2026
+
+Private `main` is signed at `da87760e0093b78408cf4a0e01eaac145d0965ba` (tree `ac3d6dcd5498731051574a5f25c831790d6a330b`). [PR #4](https://github.com/T-J-X/ReelFinch/pull/4) is merged; the owner-signed product checkpoint `f3d004a4aa8ce22895d0153b17662125a741b211` remains its parent. It includes the 450-test portable evidence and the later Jikan provenance clarification. The private `source-preview-20261228` release is a source-only draft at this signed revision, with no installer assets or native qualification. Check the actual signed head and release state before continuing.
+
+Use the [work board](POLISH_WORK_BOARD.md) and [required Mac acceptance](#required-mac-acceptance) as the current queue. Keep older review targets and the earlier signed-parent directions below as historical provenance, not instructions to reapply old patches.
+
+## Historical workspace and subtitle review handoff · 28 December 2026
 
 The signed parent is private `main` at `c91ebe6bdcd1261d8d024bacff0511e12d025fca`, tree `b620640b27a3be36486f9a1f2eb72cf39a16dbc4`. [PR #3](https://github.com/T-J-X/ReelFinch/pull/3) was merged. At inspection GitHub showed one branch and no open pull requests. The local branch is `work/reelfinch-workspace-eligibility`. The proposed owner signing target is `refs/heads/review/reelfinch-workspace-eligibility`. Check for a newer signed head and pending documentation changes before signing.
 
