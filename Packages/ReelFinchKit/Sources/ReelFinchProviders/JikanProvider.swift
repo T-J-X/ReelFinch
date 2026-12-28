@@ -1,18 +1,25 @@
 import Foundation
 import ReelFinchDomain
 
-/// Read-only Jikan v4 access to MyAnimeList entries. Jikan is an unofficial service.
+/// Retains Jikan v4 and MyAnimeList identity after the announced public cutoff.
 /// Episode numbers belong to one MAL entry and never imply a server season mapping.
 public struct JikanProvider: MetadataProvider {
     public let identity: ProviderID = .jikan
     public let capabilities = ProviderCapabilities(mediaKinds: [.movie, .series, .episode], episodeOrders: [.absolute],
                                                     supportsTranslations: false, externalIDNamespaces: [])
     private static let sharedLimiter = ProviderRequestLimiter(minimumInterval: 1.05)
-    private let client: ProviderClient
+    private let client: ProviderClient?
     private let policy: ProviderPolicy
 
-    public init(transport: any ProviderHTTPTransport = URLSessionProviderTransport(), clock: ProviderClock = ProviderClock(),
-                policy: ProviderPolicy = ProviderPolicy(), rateLimiter: ProviderRequestLimiter? = nil) {
+    /// Keep the original catalog choice without creating a network session.
+    public init() {
+        client = nil
+        policy = ProviderPolicy()
+    }
+
+    /// Synthetic response handling stays available to the package's offline tests.
+    package init(transport: any ProviderHTTPTransport, clock: ProviderClock = ProviderClock(),
+                 policy: ProviderPolicy = ProviderPolicy(), rateLimiter: ProviderRequestLimiter? = nil) {
         var boundedPolicy = policy
         boundedPolicy.maximumConcurrentRequests = 1
         self.policy = boundedPolicy
@@ -96,10 +103,12 @@ public struct JikanProvider: MetadataProvider {
         throw ProviderError.unsupportedLookup
     }
 
-    public func invalidate() async { await client.invalidate() }
-    public func clearCache() async { await client.clearCache() }
+    public func invalidate() async { await client?.invalidate() }
+    public func clearCache() async { await client?.clearCache() }
 
     private func get(_ path: String, query: [URLQueryItem] = [], ttl: TimeInterval) async throws -> ProviderPayload {
+        try Task.checkCancellation()
+        guard let client else { throw ProviderError.jikanRetired }
         let url = try providerURL(host: "api.jikan.moe", path: "/v4" + path, query: query)
         return try await client.request(ProviderHTTPRequest(url: url, headers: ["Accept": "application/json"]), ttl: ttl)
     }

@@ -164,7 +164,7 @@ struct MetadataNamingWorkflowPanel: View {
 
     private func reviewMatches() {
         guard model.canStartWorkspaceAction else { return }
-        guard let row = model.firstCatalogOutcome(in: model.candidateReviewRows) else { return }
+        guard let row = model.firstReviewableMatch else { return }
         candidateRow = row
     }
 
@@ -263,7 +263,7 @@ private struct WorkspaceCatalogSheet: View {
 
     private func requestReview() {
         guard model.canInteractWithCatalogs else { return }
-        guard model.firstCatalogOutcome(in: model.candidateReviewRows) != nil else { return }
+        guard model.firstReviewableMatch != nil else { return }
         pendingIntent = .review
         dismiss()
     }
@@ -387,13 +387,11 @@ private struct WorkspaceVideoProvider: View {
         Picker("Video Catalog", selection: $settings.providerID) {
             Text("TMDb").tag(ProviderID.tmdb)
             Text("TheTVDB").tag(ProviderID.tvdb)
-            Text("Jikan (MyAnimeList)").tag(ProviderID.jikan)
+            Text("Jikan (MyAnimeList) — Retired").tag(ProviderID.jikan).disabled(true)
         }
         .pickerStyle(.menu)
         .fixedSize()
-        .help(settings.providerID == .jikan
-            ? "Anime catalog via Jikan. No account needed. Review each title's episode mapping before naming."
-            : settings.providerSetupMessage(for: settings.providerID) ?? "Catalog used for new movie and TV searches")
+        .help(settings.providerSetupMessage(for: settings.providerID) ?? String(localized: "Catalog used for new movie and TV searches"))
         .accessibilityIdentifier(presentation.identifier(for: .videoProvider))
     }
 }
@@ -425,15 +423,14 @@ private struct WorkspaceSearchButton: View {
     let review: () -> Void
 
     var body: some View {
-        let reviewRows = model.candidateReviewRows
         HStack(spacing: 7) {
             Button("Search Catalogs", systemImage: "magnifyingglass", action: search)
                 .disabled(!presentation.canSearch(with: model))
                 .help(model.catalogSearchGuidance)
                 .accessibilityIdentifier(presentation.identifier(for: .search))
-            if reviewRows.count > 1 {
+            if model.candidateReviewCount > 1 {
                 Button("Review Matches…", action: review)
-                    .disabled(!presentation.canInteract(with: model) || model.firstCatalogOutcome(in: reviewRows) == nil)
+                    .disabled(!presentation.canInteract(with: model) || model.firstReviewableMatch == nil)
                     .help("Review each selected file’s exact catalog match, or included files when nothing is selected. Files hidden by filters are included; navigating does not confirm metadata.")
                     .accessibilityIdentifier(presentation.identifier(for: .review))
             }
@@ -452,17 +449,8 @@ private struct WorkspaceCatalogGuidance: View {
             ForEach(model.catalogSetupMessages, id: \.self) { message in
                 Text(message)
             }
-            if let notice = model.settings.providerServiceNotice(for: model.settings.providerID) {
-                Text(notice)
-            }
-            if model.settings.providerID == .jikan || model.settings.musicProviderID == .iTunes {
-                if model.settings.providerID == .jikan && model.settings.musicProviderID == .iTunes {
-                    Text("Jikan and iTunes need no account setup.")
-                } else if model.settings.providerID == .jikan {
-                    Text("Jikan needs no account setup.")
-                } else {
-                    Text("iTunes needs no account setup.")
-                }
+            if model.settings.musicProviderID == .iTunes {
+                Text("iTunes needs no account setup.")
             }
         }
         .font(.caption)
@@ -568,7 +556,7 @@ private struct WorkspaceAdditionalMetadataActions: View {
     var body: some View {
         Group {
             if let row = model.selectedRow, row.metadata?.anime != nil {
-                Button("Anime Mapping…") { model.prepareAnimeMapping(row.id) }
+                Button("Anime Mapping…") { model.prepareAnimeMapping(row) }
                     .disabled(!model.canStartWorkspaceAction)
                     .help("Review how MyAnimeList title and episode numbers map to your library")
                     .accessibilityIdentifier("workspaceAnimeMapping")

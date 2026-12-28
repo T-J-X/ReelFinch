@@ -28,12 +28,12 @@ public struct CatalogSearchBatch: Sendable {
 }
 
 public extension ProviderError {
-    /// Do not retry account, network or quota errors once per remaining file.
+    /// Do not retry retirement, account, network or quota errors once per remaining file.
     /// Another provider in the batch can still run. A user retry starts fresh.
     var pausesCatalogBatch: Bool {
         switch self {
         case .missingCredential, .invalidCredential, .rateLimited, .missingProviderContact,
-             .offline, .invalidated: true
+             .offline, .invalidated, .jikanRetired: true
         default: false
         }
     }

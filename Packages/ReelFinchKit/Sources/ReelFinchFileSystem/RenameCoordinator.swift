@@ -22,6 +22,29 @@ public actor RenameCoordinator {
         } onCancel: { cancellation.cancel() }
     }
 
+    /// Refresh only included source folders for Preview Names. Review and Apply
+    /// still perform their own preflight. This operation never opens a journal.
+    public func previewOccupants(root: URL, rootID: UUID, expectedRoot: FileIdentity,
+                                 files: [FileSnapshot], includedIDs: Set<UUID>, destinationOccupants: [DestinationOccupant],
+                                 cancellation: FileOperationCancellation = FileOperationCancellation()) async throws -> [DestinationOccupant] {
+        try begin(); defer { busy = false }
+        return try await withTaskCancellationHandler {
+            try await worker.run {
+                if cancellation.isCancelled { throw FileSystemError.cancelled }
+                let access = try RootAccess(url: root)
+                return try PreviewSourceOccupancy.merge(rootID: rootID, expectedRoot: expectedRoot, actualRoot: access.identity,
+                    files: files, includedIDs: includedIDs, destinationOccupants: destinationOccupants,
+                    cancellation: cancellation) { parent in
+                        guard let identity = parent.parentIdentity else { throw FileSystemError.failure("Rescan the source folder.") }
+                        let directory = try access.parent(parent.parentComponents, expected: identity)
+                        let names = try directoryListing(directory.value, cancellation: cancellation)
+                        try access.verifyParent(parent.parentComponents, expected: identity, descriptor: directory.value)
+                        return names
+                    }
+            }
+        } onCancel: { cancellation.cancel() }
+    }
+
     /// Inspects the selected destination and existing immediate child folders without creating anything.
     public func destinationInventory(root: URL, rootID: UUID,
                                      cancellation: FileOperationCancellation = FileOperationCancellation()) async throws -> DestinationInventory {

@@ -183,8 +183,15 @@ struct LibraryView: View {
         }
         .sheet(item: sheetBinding, onDismiss: dismissSheet) { route in
             switch route {
-            case .manual(let row): ManualMetadataSheet(row: row, model: model, reviewRows: model.metadataEditorRows.contains(where: { $0.id == row.id }) ? model.metadataEditorRows : [])
-            case .candidates(let row): CandidateSheet(row: row, model: model, reviewRows: model.candidateReviewRows.contains(where: { $0.id == row.id }) ? model.candidateReviewRows : [])
+            case .manual(let row):
+                // Context actions can address a file outside the current selection.
+                // Do not inherit a different file’s individual review queue.
+                let reviewRows = model.selection.isEmpty || model.selection.contains(row.id) ? model.metadataEditorRows : []
+                ManualMetadataSheet(row: row, model: model, reviewRows: reviewRows.contains(where: { $0.id == row.id }) ? reviewRows : [])
+            case .candidates(let row):
+                let reviewRows = model.candidateReviewRows
+                CandidateSheet(row: row, model: model, reviewRows: reviewRows.contains(where: { $0.id == row.id }) ? reviewRows : [],
+                               onManualEdit: editFromCandidates)
             case .namePreview(let preview): NamePreviewSheet(model: preview)
             case .batchMetadata(let batch): BatchMetadataSheet(model: batch, library: model)
             case .destination(let editor): DestinationSheet(model: editor, library: model)
@@ -238,6 +245,12 @@ struct LibraryView: View {
         })
     }
 
+    private func editFromCandidates(_ row: LibraryRow) {
+        guard sheet?.kind == .candidates, !isDismissingSheet, pendingSheet == nil,
+              model.canUseCandidateSheet else { return }
+        present(.manual(row))
+    }
+
     private func present(_ route: LibrarySheet) {
         guard sheet?.id != route.id, pendingSheet?.id != route.id else { return }
         if presentedSheet == nil && !isDismissingSheet {
@@ -289,7 +302,8 @@ struct LibraryView: View {
 
     private func isCurrent(_ route: LibrarySheet) -> Bool {
         switch route {
-        case .manual(let row), .candidates(let row): model.rows.contains { $0.id == row.id }
+        case .manual(let row): model.editorSource(for: row) != nil
+        case .candidates(let row): model.currentRow(for: row.snapshot) != nil
         case .namePreview(let preview): model.namePreview === preview
         case .batchMetadata(let batch): model.batchMetadata === batch
         case .destination(let editor): model.destinationEditor === editor

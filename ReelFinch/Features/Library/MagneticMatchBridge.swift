@@ -110,8 +110,8 @@ struct MagneticMatchBridgeView: View {
     private func sourceRowCard(for row: LibraryRow) -> some View {
         HStack(spacing: 8) {
             Toggle("Include \(row.currentName)", isOn: Binding(
-                get: { row.included },
-                set: { model.setIncluded(row.id, $0) }
+                get: { model.isIncluded(row.id) },
+                set: { model.setIncluded($0, for: [row]) }
             ))
             .labelsHidden()
             .controlSize(.small)
@@ -303,8 +303,7 @@ struct MagneticMatchBridgeView: View {
     }
 
     private func selectForEditing(_ row: LibraryRow) -> LibraryRow? {
-        guard model.canStartWorkspaceAction, let current = model.editingRow(for: row.id),
-              current.snapshot == row.snapshot, current.metadata == row.metadata else { return nil }
+        guard let current = model.editorSource(for: row) else { return nil }
         model.selection = [current.id]
         return current
     }
@@ -319,8 +318,7 @@ private struct BridgeNavigation: View {
 
     var body: some View {
         let rows = model.visibleRows
-        let selectedID = model.selection.count == 1 ? model.selection.first : nil
-        let index = selectedID.flatMap { id in rows.firstIndex { $0.id == id } }
+        let index = model.selectedVisibleIndex
         let previous = index.map { $0 - 1 } ?? (rows.count - 1)
         let next = index.map { $0 + 1 } ?? 0
         HStack(spacing: 8) {
@@ -331,7 +329,7 @@ private struct BridgeNavigation: View {
 
             AdaptiveGlassContainer(spacing: 6) {
                 HStack(spacing: 6) {
-                    Button { select(previous) } label: {
+                    Button { select(forward: false) } label: {
                         Image(systemName: "chevron.up")
                             .frame(width: 24, height: 24)
                     }
@@ -351,7 +349,7 @@ private struct BridgeNavigation: View {
                         Text("Select a File")
                     }
 
-                    Button { select(next) } label: {
+                    Button { select(forward: true) } label: {
                         Image(systemName: "chevron.down")
                             .frame(width: 24, height: 24)
                     }
@@ -380,10 +378,8 @@ private struct BridgeNavigation: View {
         .background(.bar)
     }
 
-    private func select(_ index: Int) {
-        guard model.canStartWorkspaceAction, model.visibleRows.indices.contains(index) else { return }
-        let id = model.visibleRows[index].id
-        model.selection = [id]
+    private func select(forward: Bool) {
+        guard let id = model.selectAdjacentFile(forward: forward) else { return }
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
             proxy.scrollTo(id, anchor: .center)
         }

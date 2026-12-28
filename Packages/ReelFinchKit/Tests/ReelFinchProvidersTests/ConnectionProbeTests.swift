@@ -73,6 +73,14 @@ private let sampleFilm = MetadataQuery(title: "Arrival", kind: .movie, year: 201
 
 @Suite("Connection probes and catalog input boundaries")
 struct ConnectionProbeTests {
+    @Test func defaultJikanProbeReportsRetirementAfterValidatingLanguage() async {
+        let provider: any MetadataProvider = JikanProvider()
+        await #expect(throws: ProviderError.invalidRequest) { try await provider.testConnection(language: "en--GB") }
+        await #expect(throws: ProviderError.jikanRetired) { try await provider.testConnection(language: "en-GB") }
+        await provider.invalidate()
+        await #expect(throws: ProviderError.jikanRetired) { try await provider.testConnection(language: "en") }
+    }
+
     @Test(arguments: ProviderID.allCases)
     func secondProbeDetectsOfflineDespiteIdenticalCachedSearch(id: ProviderID) async throws {
         let transport = ProbeTransport(offlineAt: 3)

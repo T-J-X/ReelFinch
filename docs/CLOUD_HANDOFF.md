@@ -1,13 +1,15 @@
 # ReelFinch cloud handoff
 
-## Active source review · 27 December 2026
+## Workspace and subtitle review · 28 December 2026
 
-Use private [PR #1](https://github.com/T-J-X/ReelFinch/pull/1) to check the current review head. At the start of this pass, the owner-signed `review/reelfinch-catalog-workflows` commit `e3a811161d9ae18ec6632e29ff273a15432add06` contained exactly the previously reviewed tree `4fcb927c214e05b5dfbd1665f3c1ed04657b3bbe`. Its sole parent was `main` at `3e333468d03ca33533112a7616e8025b44613e91`. PR #1 was a draft with no review threads. The active cloud branch is `work/reelfinch-match-qa`. The older Drive bundle below is recovery history.
+The signed parent is private `main` at `c91ebe6bdcd1261d8d024bacff0511e12d025fca`, tree `b620640b27a3be36486f9a1f2eb72cf39a16dbc4`. [PR #3](https://github.com/T-J-X/ReelFinch/pull/3) was merged. At inspection GitHub showed one branch and no open pull requests. The local branch is `work/reelfinch-workspace-eligibility`. The proposed owner signing target is `refs/heads/review/reelfinch-workspace-eligibility`. Check for a newer signed head and pending documentation changes before signing.
 
-1. Read the [work board](POLISH_WORK_BOARD.md), compare the actual GitHub head, signature, PR base and reviews, then run `git status --short --branch` and `git rev-parse HEAD HEAD^{tree}`. Keep concurrent edits intact. Use the signed review head as the patch parent. Never use a synthetic PR merge ref.
+The earlier [PR #1](https://github.com/T-J-X/ReelFinch/pull/1) review and the Drive bundle below are historical.
+
+1. Read the [work board](POLISH_WORK_BOARD.md), compare the actual GitHub head, signature, PR base and reviews, then run `git status --short --branch` and `git rev-parse HEAD HEAD^{tree}`. Keep concurrent edits intact. Use the verified signed parent as the patch parent. Never use a synthetic PR merge ref.
 2. Run the [portable checks](#portable-verification). Record exact commands and failures with the candidate. Linux has Swift 6.4.4, Git, Python 3, plutil, pkg-config and libcrypto. The available GitHub connector supplies private ref and review information. Library stores the private patch and checksum. Drive is only needed for recovery. There is no Apple SDK, Xcode MCP, native Mac desktop or live catalog session in this workflow.
 3. Give Dot the exact parent, candidate tree, branch, binary-safe source diff, SHA-256, private Library IDs and checks. Replay the patch on a clean index at its parent, run `git diff --cached --check` and compare `git write-tree` to the handoff. Keep the candidate tree hash in the external handoff to avoid self-reference.
-4. Only the owner signs locally with GPG. Verify the signed commit’s parent, tree and signature before any separately authorized update to `refs/heads/review/reelfinch-catalog-workflows`. If that head changes, compare the new tree, reconcile and retest. Continue independent development while signing is pending.
+4. Only the owner signs locally with GPG. Verify the signed commit’s parent, tree and signature. A remote update requires separate authorization. If the parent or target moves, reconcile the source and repeat the affected tests.
 
 See [movie and TV matching](CATALOG_ARTWORK.md), [current test evidence](IMPLEMENTATION_STATUS.md) and [quick start](QUICK_START.md#review-movie-and-tv-artwork). The release remains gated on Mac validation.
 
@@ -100,6 +102,8 @@ git diff -- ReelFinch/Resources/Localizable.xcstrings
 
 On the disposable APFS volume also run `REELFINCH_TEST_ROOT="$apfsScratch" swift test --package-path Packages/ReelFinchKit --filter lateDestinationSubtitleAfterReview`. The test adds a subtitle after a clean preflight. Confirm Apply refuses to start a journal or change either video. A skipped test leaves this gate open.
 
+Run `--filter PreviewSourceFolderTests` and `--filter competingVideoAfterReview` with the same package and disposable root. Check late arrivals, a replaced parent and a competing video at either end. Verify that preview and a blocked review leave every file intact. Record actual method counts and skips on both APFS variants.
+
 Also run `REELFINCH_TEST_ROOT="$apfsScratch" swift test --package-path Packages/ReelFinchKit --filter selectedCategoryMustSurviveResolution`. Check both the missing and replacement cases. A new title may be proposed inside the original category. Neither case may adopt or create a replacement category or start a journal.
 
 The localization helper writes the catalog from Debug extraction. Review any diff in the disposable checkout. If source changes, capture a new candidate and repeat the relevant checks. Inspect skips and crash-helper invocations. Confirm execution of `ExclusiveRenameQualificationTests`, `RenameExecutionTests`, `DestinationExecutionTests`, `HistoryLineageTests`, `JournalSafetyTests`, `FolderCreationRecoveryTests` and `RecoveryProcessTests`. The standalone crash helper is intentionally conditional. Its parent tests must launch the child and verify recovery.
@@ -154,6 +158,10 @@ Repeat the last invocation with each Release selector below. Use a fresh result 
 | `ReelFinchUITests/testPosterOptInAndLocalPickerCancellationPreserveReviewedMovie` | Verify the default, explicit opt-in, cancel and opt-out without a search. |
 | `ReelFinchUITests/testLocalArtworkPreviewAndRemovalKeepTheReviewedPlanAndFiles` | Pick the existing icon fixture, follow its file through Table and Dual Rail, preview and remove it, then compare both reviewed paths and bytes. Inspect the decorative thumbnail visually in both layouts. |
 | `ReelFinchUITests/testCredentialFreeMatchReadinessWithoutSubmittingSearch` | Check setup guidance and search readiness without contacting a provider. |
+| `ReelFinchUITests/testRetiredJikanKeepsManualReviewWithoutSubmittingSearch` | Keep a saved Jikan choice, check the disabled search and move directly to the right manual draft. |
+| `AcceptanceCompletionUITests/testManualQueueKeyboardNavigationRetainsSavedEpisodeFacts` | Save and move between files by keyboard, then verify the saved episode details. |
+| `AcceptanceCompletionUITests/testDuplicateBasenameManualQueueKeepsExactSourcePathsAndReviewBindings` | Confirm that duplicate filenames retain their distinct paths in the editor and review. |
+| `AdditionalUITests/testIsolatedKeychainSaveRelaunchAndRemove` | Use only the fixture’s synthetic token and unique Keychain service. Confirm save, relaunch and removal. |
 | `ReelFinchUITests/testLoadFilesRescanAndLibraryEditReviewOnlySelectedMovieAndSubtitle` | Load Files, grant the parent, add another sibling, rescan, use Library → Edit Metadata, inspect both paths and back out without any change. |
 | `ReelFinchUITests/testHistoryUndoKeepsAnotherActiveFolderAndItsExplicitExclusions` | Exercise ⌥⌘E and Apply with a companion. Switch folders, exclude a sibling and undo the first operation. Confirm the active source and exclusions survive. |
 | `AcceptanceCompletionUITests/testDualRailKeepsDuplicateSourcesPairedThroughNavigationEditsAndReview` | Check duplicate leaves from different paths, selected row pairing, edits and frozen review. |

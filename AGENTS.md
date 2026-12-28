@@ -2,7 +2,7 @@
 
 ## Mission and current baseline
 
-Work from the verified private review branch in the [cloud handoff](docs/CLOUD_HANDOFF.md). Recheck `T-J-X/ReelFinch`, `main`, the review head, PR comments and the local diff before editing. Preserve the signed history, original files and assets. Never clean, reset or overwrite someone else’s work. Keep one isolated worktree for the active project.
+Work from the verified signed parent in the [cloud handoff](docs/CLOUD_HANDOFF.md). Recheck `T-J-X/ReelFinch`, `main`, the review head, PR comments and the local diff before editing. Preserve the signed history, original files and assets. Never clean, reset or overwrite someone else’s work. Keep one isolated worktree for the active project.
 
 Use the existing `ReelFinch.xcodeproj`, `ReelFinch/` and `Packages/ReelFinchKit/`. Target macOS 15.7 and Swift 6 with complete concurrency checking. Treat all older Mac builds and desktop permissions as historical. The current work is cloud-only source review with synthetic fixtures. Keep real media, live accounts, desktops, installed state and global tooling untouched. No paid fallback, publication, deployment or billing changes.
 
@@ -21,7 +21,7 @@ Current user instructions and scope updates override older exclusions in snapsho
 
 - Keep the native SwiftUI Dock/window app, narrow AppKit bridges, normal application menus and optional persistent menu-bar item. No web frontend, Electron, menu-bar-only replacement or project generator.
 - Treat movies, TV/anime episodes and music as first-class import, identify, manual/batch-edit, compare and rename workflows. Source belongs on the left; Metadata & Naming is central; Destination and the obvious review/rename action are near the footer.
-- Video catalogs are explicit **TMDb, TheTVDB and Jikan/MyAnimeList**. Music catalogs are explicit **iTunes and MusicBrainz**, with separate preferences and no fallback. iTunes/Jikan need no account setup. MusicBrainz needs a real user-supplied contact URL/email disclosed in its User-Agent; never invent a contact. Tokens belong in Keychain, never chat/source/logs.
+- Search movies and TV through **TMDb or TheTVDB** and music through **iTunes or MusicBrainz**. Keep separate choices with no fallback. Public Jikan requests are disabled. Preserve reviewed MyAnimeList matches and manual editing. iTunes needs no account. MusicBrainz requires the user’s real contact URL or email in its User-Agent. Keep credentials in Keychain and out of chat, source and logs.
 - Preserve exact provider movie, episode, release, recording and track identity. Jikan numbers/IDs belong to the selected MyAnimeList entry; retain raw source identity and require reviewed target series/year/season/episode mapping. Never silently convert anime numbering or label it as verified aired/DVD order.
 - Manual/offline naming and custom templates must work for all media kinds. Missing facts stay unknown and required fields block a proposal. Batch Keep/Set/Clear preserves individual episode/track/part facts by default.
 - Keep provider selection distinct from **Standard/Plex/Jellyfin/Custom** naming. Explain folder, episode-order and embedded music-tag requirements; correct filenames do not prove server identification.

@@ -81,6 +81,7 @@ final class NamePreviewModel {
     }
 
     var hasDestination: Bool { !destinations.isEmpty }
+    var usesScanOnlyEvidence: Bool { rootIdentity?.volumeUUID.isEmpty != false }
 
     func currentPath(for row: ReadOnlyNamePreviewRow) -> String {
         path(rootID: row.file.rootID, relativePath: row.file.relativeComponents.joined(separator: "/"))

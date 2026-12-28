@@ -27,7 +27,9 @@ In **Settings → Appearance**, choose **System Default**, **Navy**, **Midnight*
 
 If you rename a file outside ReelFinch, rescan before continuing. When the scan still identifies the same file and content, it keeps confirmed metadata, chosen posters and inclusion. Search results for the old name are cleared. Check the new name before searching again. A changed file needs a fresh review.
 
-Select one file and click **Edit Metadata…** in **Metadata & Naming** to start there, with other eligible included files available through **Save & Previous/Next**. The Library command (⌥⌘E) is implemented; its current native dispatch check remains open in the delivery results. The queue can retain files hidden by filters; editing an excluded selected file does not include it for renaming. Save updates workspace metadata only; files change later through Review Changes. Each Save & Previous/Next action validates and saves the current file before navigating; Cancel does not save the current draft. **Review Matches…** opens the catalog results for those files in a review queue. Previous/Next changes the file without confirming it; choosing an exact match advances only after a successful resolution. Anime episode results first open their separate mapping review. Music searches let you refine title, artist, album and year without changing confirmed metadata. Blank optional search fields remove that search constraint.
+Select one file and click **Edit Metadata…** in **Metadata & Naming**. **Save & Previous/Next** validates and saves the current file, then opens another included file. The queue can include files hidden by filters. Editing an excluded file leaves it excluded. A context action on a different, unselected file edits that file alone. Cancel discards the current draft. Saving changes workspace metadata only. The Library shortcut (⌥⌘E) still needs a native dispatch check.
+
+In **Review Matches…**, Previous and Next leave metadata unchanged. Choosing a match advances only after successful resolution. Check any saved anime mapping separately. For music, refine the title, artist, album and year without changing confirmed metadata. Blank optional search fields remove that constraint.
 
 Check the selectable **Source Path** in the metadata editor before editing. It follows the active file when you use Save & Previous/Next, so files with the same filename in different folders remain distinguishable. Long paths wrap and can be scrolled. Match review also shows the complete selectable Source Path in its bounded scrollable header; check the active path before choosing a catalog match.
 
@@ -36,10 +38,12 @@ Movie edition and split-part fields are optional and editable. Clear a field to 
 | Media | Metadata choices | Setup |
 | --- | --- | --- |
 | Movies and TV | TMDb or TheTVDB | Enter the selected provider's credentials in Settings → Providers; credentials stay in Keychain. |
-| Anime movies and episodes | Jikan (MyAnimeList) | No account, API key or contact address. Episode matches require explicit entry-number and target-season mapping review. |
+| Anime movies and episodes | Edit Metadata or your chosen video catalog | Public Jikan search is disabled. Check any existing MyAnimeList mapping against your library’s numbering. |
 | Music | iTunes Search | Ready without an API key; check the displayed release and storefront. |
 | Music | MusicBrainz | Enter a real contact URL/email in Settings. It is sent only to MusicBrainz in its request identification. |
 | All three | Manual metadata | Works offline without credentials. |
+
+If Keychain can’t check a credential, unlock your login keychain and choose **Retry Keychain** under that provider. You can still use the other catalog or edit metadata offline.
 
 Provider choices identify the content; naming profiles format its filename. Selecting Plex or Jellyfin never switches providers or connects to a server.
 
@@ -52,6 +56,8 @@ In this source candidate, **Choose Match…** opens the current file without sta
 **Unverified filename ID** can appear for a movie with its own year and one supported label, such as `North Pier (1999) {tmdb-42}.mkv`. Choose **Fill TMDb ID 42** to copy it into the search field. Check it before choosing **Search**. Switch back to **Title** to see your earlier edits. The label alone never confirms a match.
 
 After a workspace search, the counts describe the files you submitted. Select the same group and choose **Review Matches…** to inspect results, empty searches and errors. For a single file use **Choose Match…**. A failed confirmation leaves your reviewed metadata intact.
+
+If **Choose Match…** shows no results, check **Current File** and its available artwork. Choose **Edit Metadata…** to continue offline with that file’s saved details. The search draft stays separate from the title you save.
 
 | Selected catalog | Movie | TV series |
 | --- | --- | --- |
@@ -72,17 +78,13 @@ The verified image follows the file between **Table** and **Dual Rail**. If **Re
 
 If a movie’s IMDb ID conflicts with its TMDb detail, recheck the ID and search again. If a season or episode is missing, verify the aired numbers and retry **Use This Match**. ReelFinch can refresh the affected catalog responses without clearing unrelated records. It never tries another provider on its own.
 
-## Identify anime with Jikan
+## Name anime and review existing episode mappings
 
-**Service notice, 30 September 2026:** Jikan has announced public-host retirement. [Dates and source](research/2026-09-30/JIKAN_SERVICE_NOTICE.md). The current adapter is unchanged; use **Edit Metadata…** for manual anime naming when lookup is unavailable. No catalog switches automatically.
+For a new file, use **Edit Metadata…** to enter the film or episode details offline, or choose TMDb or TheTVDB in **Settings → Providers**. Verify the series premiere year and the episode order used by your library. A filename such as `012.mkv` does not establish a season.
 
-Jikan announced **1 October 2026** as its public API discontinuation date. An unavailable or timed-out request now shows that announcement alongside the actual failure and manual metadata/naming route; it does not claim an observed shutdown. Access-denied messages for Jikan and iTunes also explain that those catalogs need no user account or API key. Your reviewed metadata and selected catalog remain intact.
+If your previous choice was Jikan, ReelFinch keeps that preference visible. Search is disabled following the [announced retirement](research/2026-09-30/JIKAN_SERVICE_NOTICE.md). No query is sent elsewhere. Select only music files to search their separate catalog.
 
-Choose **Jikan (MyAnimeList)** as the video catalog. It is an unofficial, read-only MyAnimeList service that needs no account. Search for the intended anime movie or series entry and check the result's identity; sequels, seasons, parts and specials can be separate entries.
-
-For an episode file, enter its exact **MyAnimeList Entry Episodes** as positive numbers separated by commas, for example `1, 2`. Prefilled filename numbers are hints, not a verified mapping. Those numbers identify episodes within the selected entry; they are not automatically franchise-wide or Plex/Jellyfin season numbers.
-
-After choosing the match, **Map Anime Episodes** asks for **Target Series**, **Series Premiere Year**, **Target Season**, and **Target Episodes**, with one target number for each source episode. Check the table against the episode order configured in your library, tick the review checkbox, and choose **Confirm Episode Mapping**. The entry's year may be a sequel's release year rather than the complete series' premiere year; verify it before naming. Use **Anime Mapping…** to revisit the mapping with current reviewed targets prefilled. You must review again. Edit each target episode number in the source/target table; missing, duplicate or descending values block confirmation. Explicit manual episode-title edits and clears remain attached to their raw source episode even when a target number changes; raw catalog titles remain visible separately.
+For a workspace match with MyAnimeList entry numbers, choose **Anime Mapping…**. Check the target series, premiere year, season and one number per source episode against your library. Confirm the mapping after each change. Missing, duplicate or descending numbers block confirmation. Title overrides and explicit clears stay with the source episode.
 
 Source entry and episode IDs, numbers, and available filler/recap facts remain attached to the selection. Confirming target numbering does not turn it into verified TMDb/TheTVDB aired/DVD ordering. Changing mapped identity or numbering requires a renewed mapping review. Missing episode titles remain unknown; supply verified text or deliberately choose a title-free filename template. Nothing in this step renames files, configures a server, or installs an anime plugin.
 

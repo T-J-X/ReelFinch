@@ -44,7 +44,8 @@ func directoryLeaves(_ descriptor: Int32) throws -> [String] {
 
 /// Preserve the exact bytes of known directory names. An unknown type is
 /// never evidence for dismissing a potential occupant.
-func directoryListing(_ descriptor: Int32) throws -> (leaves: [String], directories: Set<Data>) {
+func directoryListing(_ descriptor: Int32,
+                      cancellation: FileOperationCancellation? = nil) throws -> (leaves: [String], directories: Set<Data>) {
     let copy = dup(descriptor)
     guard copy >= 0 else { throw posixFailure("Cannot read directory") }
     guard let directory = fdopendir(copy) else { close(copy); throw posixFailure("Cannot enumerate directory") }
@@ -53,6 +54,7 @@ func directoryListing(_ descriptor: Int32) throws -> (leaves: [String], director
     var leaves: [String] = []
     var directories: Set<Data> = []
     while true {
+        if cancellation?.isCancelled == true { throw FileSystemError.cancelled }
         errno = 0
         guard let entry = readdir(directory) else {
             if errno != 0 { throw posixFailure("Directory enumeration failed") }

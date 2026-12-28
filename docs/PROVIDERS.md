@@ -1,16 +1,20 @@
 # ReelFinch provider architecture
 
-> Current scope: explicit video choices are TMDb, TheTVDB and Jikan (MyAnimeList); music choices are iTunes and MusicBrainz. [Scope updates](SCOPE_UPDATES.md) supersede the initial exclusions below. Actual implementation evidence is recorded in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+> Choose TMDb or TheTVDB for video and iTunes or MusicBrainz for music. Each choice is explicit. See [scope updates](SCOPE_UPDATES.md) and [verification status](IMPLEMENTATION_STATUS.md).
 
-**Service continuity update, 30 September 2026:** Jikan has announced public-host retirement. The current adapter still uses that host. [Dated notice/provenance](research/2026-09-30/JIKAN_SERVICE_NOTICE.md) and [explicit options](research/2026-09-30/ANIME_CATALOG_CONTINUITY.md) distinguish research from integration. Offline manual naming remains useful; no replacement, private endpoint or hidden fallback is implemented.
+## Credential checks
 
-## Current anime adapter — 27 September 2026
+ReelFinch checks the TMDb token and TheTVDB key independently. A Keychain error leaves the other catalog usable and disables any cached client for the affected account. **Retry Keychain** checks only unreadable entries. The setting shows whether a credential is stored. Only an explicit connection test or search contacts the catalog to check access.
 
-The user explicitly chose **Jikan / MyAnimeList — no account setup**. `JikanProvider` uses the read-only v4 anime search, entry-detail and exact episode endpoints. Jikan is an unofficial MyAnimeList service. No credentials, media bytes or local paths are sent. Video and music preferences remain separate; Jikan is an additional explicit choice, never an automatic fallback. Its movie mode is for anime movies. Existing confirmed TMDb/TheTVDB selections retain their provenance.
+## Jikan and existing MyAnimeList matches
+
+ReelFinch disabled Jikan search and connection tests after the [announced 1 October 2026 public API cutoff](research/2026-09-30/JIKAN_SERVICE_NOTICE.md). This is an application decision based on the announcement. No live shutdown test was performed. The app preserves a stored Jikan preference and directs users to **Edit Metadata…** or an explicit video catalog change. Music-only selections can still use their own provider.
+
+The default `JikanProvider()` creates no client. The built-in HTTP transport rejects the former host before sending a request. A package-only fixture initializer retains offline v4 decoding tests for entry details, episode facts and typed failures. No alternative endpoint or automatic fallback is configured.
 
 MyAnimeList episode identifiers are entry-relative numbers, so ReelFinch records each identity as `entry:episode` and verifies the returned episode URL belongs to that entry. Source numbering is labelled **MyAnimeList entry numbering**, with internal `.absolute` and raw `myanimelist-entry` provenance. This does not assert a franchise-wide absolute sequence or aired order. An explicit mapping review supplies target series title/year, season and one target number for each fetched episode. Catalog IDs, original episode numbers, titles and nullable filler/recap facts survive that mapping. Missing facts remain unknown. Changing a mapping requires renewed review; no season is invented from an anime sequel or filename.
 
-Requests share a 1.05-second minimum interval across adapter instances, serial transport, bounded caching, cancellation and the existing retry/Retry-After policy. Search does not impose a hidden content filter. No cross-catalog ID lookup or automatic TMDb/TVDB numbering conversion is offered. See [ORGANIZATION.md](ORGANIZATION.md) for Plex/Jellyfin order requirements and the [official Jikan API reference](https://docs.api.jikan.moe/). Its published terms link returned 404 during research; the API implementation's MIT license is not a license for the underlying catalog data. Public-distribution review remains separate from this local integration.
+See [organization and episode order](ORGANIZATION.md), the [continuity research](research/2026-09-30/ANIME_CATALOG_CONTINUITY.md) and the [historical v4 API reference](https://docs.api.jikan.moe/). The published terms link returned 404 during research. The implementation’s MIT license does not grant redistribution rights to catalog data. Public distribution needs separate review.
 
 The remaining sections preserve the initial architecture contract; their two-provider and no-music restrictions are historical.
 

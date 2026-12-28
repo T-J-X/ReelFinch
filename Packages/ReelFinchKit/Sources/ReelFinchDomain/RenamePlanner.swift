@@ -352,7 +352,9 @@ public enum RenamePlanner {
             let occupied = occupants[key] ?? []
             let existingDestinations = destinationInventory[key] ?? []
             let hasOtherOccupant = existingDestinations.contains {
-                guard let parent = $0.destination.parentIdentity else { return true }
+                // Only a reviewed file can vacate its old name. A newly
+                // observed directory at that same spelling always blocks.
+                guard !$0.isDirectory, let parent = $0.destination.parentIdentity else { return true }
                 return !sourceLocations.contains(ExactLocation(parent: parent, leaf: $0.leafName))
             }
             if hasOtherOccupant || occupied.contains(where: { !entryIDs.contains($0.id) }) {
@@ -419,6 +421,36 @@ public enum RenamePlanner {
         Set(entries.map { ExactLocation(parent: $0.source.parentIdentity, leaf: $0.source.leafName) })
     }
 
+    /// Both halves can independently match the same movie even when their
+    /// projected language suffixes differ. Check the reviewed tracks themselves
+    /// before removing their original names from the live inventory.
+    private static func reviewedPairIssue(in companions: [RenameEntry],
+                                          checkCancellation: () throws -> Void,
+                                          parentKey: (RenameEntry) -> ParentKey?) rethrows -> PlanIssue? {
+        var sources: [VideoStem: (group: UUID, target: VideoStem, extensions: Set<String>)] = [:]
+        var targets: [VideoStem: VideoStem] = [:]
+        for entry in companions {
+            try checkCancellation()
+            let ext = entry.source.pathExtension.lowercased()
+            guard ext == "idx" || ext == "sub" else { continue }
+            let source = VideoStem(parent: .existing(DirectoryKey(entry.source.parentIdentity)), stem: entry.source.basename)
+            let name = entry.destinationLeaf as NSString
+            let parent = entry.destinationParentIdentity.map { ParentKey.existing(DirectoryKey($0)) }
+                ?? parentKey(entry) ?? .unresolved(entry.destinationRootID, entry.destinationParentComponents)
+            let target = VideoStem(parent: parent, stem: name.deletingPathExtension)
+            var pair = sources[source] ?? (entry.groupID, target, Set<String>())
+            guard pair.group == entry.groupID, pair.target == target, pair.extensions.insert(ext).inserted,
+                  ext == name.pathExtension.lowercased(), targets[target] == nil || targets[target] == source else {
+                return PlanIssue(code: "companionPair", message:
+                    "Keep the IDX and SUB files for \"\(entry.source.basename)\" together under one subtitle name.",
+                    fileID: entry.groupID)
+            }
+            sources[source] = pair
+            targets[target] = source
+        }
+        return nil
+    }
+
     /// A free subtitle filename can still match two videos with different extensions.
     /// Remove outgoing sources before adding the reviewed destinations so swaps remain valid.
     private static func companionIssues(entries: [RenameEntry], files: [FileSnapshot],
@@ -428,9 +460,18 @@ public enum RenamePlanner {
         let companions = entries.filter { $0.source.kind == .sidecar }
         let changedVideos = entries.filter { $0.source.kind == .video && !$0.isUnchanged }
         guard !companions.isEmpty || !changedVideos.isEmpty else { return [] }
+        if let issue = try reviewedPairIssue(in: companions, checkCancellation: checkCancellation, parentKey: parentKey) {
+            return [issue]
+        }
         var affected = Set(changedVideos.map { DirectoryKey($0.source.parentIdentity) })
         for entry in changedVideos {
             try checkCancellation()
+            if let parent = entry.destinationParentIdentity { affected.insert(DirectoryKey(parent)) }
+        }
+        // A subtitle correction can rename both halves while its owner stays put.
+        for entry in companions where !entry.isUnchanged {
+            try checkCancellation()
+            affected.insert(DirectoryKey(entry.source.parentIdentity))
             if let parent = entry.destinationParentIdentity { affected.insert(DirectoryKey(parent)) }
         }
         var owners: [VideoStem: VideoOwner] = [:]
@@ -458,6 +499,10 @@ public enum RenamePlanner {
             let ext = (occupant.leafName as NSString).pathExtension.lowercased()
             inventory(parent: parent, leaf: occupant.leafName, isVideo: SidecarAssociator.videoExtensions.contains(ext))
         }
+        // At this point only videos outside the reviewed moves remain.
+        // A new owner can invalidate the original association even when
+        // every proposed name and every destination folder is still free.
+        let otherVideos = companions.isEmpty ? [:] : owners
         var original = retained.isEmpty ? [:] : owners
         for entry in entries where entry.source.kind == .video {
             try checkCancellation()
@@ -485,12 +530,14 @@ public enum RenamePlanner {
         var issues = try retainedCompanionIssues(retained, pairs: pairs, original: original, projected: owners,
             changed: changedVideos, checkCancellation: checkCancellation, parentKey: parentKey)
         var reportedPairs: Set<VideoStem> = []
-        for entry in companions {
-            try checkCancellation()
-            guard let parent = parentKey(entry) else { continue }
-            let name = entry.destinationLeaf as NSString
-            let ext = name.pathExtension.lowercased()
-            if ext == "idx" || ext == "sub" {
+        // At a swap boundary the same stem is both a source and a target.
+        // Route the correction to the arriving title regardless of entry order.
+        if !pairs.isEmpty {
+            for entry in companions {
+                try checkCancellation()
+                let name = entry.destinationLeaf as NSString
+                let ext = name.pathExtension.lowercased()
+                guard ext == "idx" || ext == "sub", let parent = parentKey(entry) else { continue }
                 let key = VideoStem(parent: parent, stem: name.deletingPathExtension)
                 if pairs[key] != nil, reportedPairs.insert(key).inserted {
                     issues.append(PlanIssue(code: "companionPair", message:
@@ -498,6 +545,37 @@ public enum RenamePlanner {
                         fileID: entry.groupID))
                 }
             }
+        }
+        for entry in companions {
+            try checkCancellation()
+            if !entry.isUnchanged {
+                let source = ParentKey.existing(DirectoryKey(entry.source.parentIdentity))
+                let ext = entry.source.pathExtension.lowercased()
+                let stem = entry.source.basename
+                if ext == "idx" || ext == "sub" {
+                    let key = VideoStem(parent: source, stem: stem)
+                    if pairs[key] != nil {
+                        if reportedPairs.insert(key).inserted {
+                            issues.append(PlanIssue(code: "companionPair", message:
+                                "Another IDX or SUB file now shares the source name \"\(stem)\". Rescan before renaming.",
+                                fileID: entry.groupID))
+                        }
+                        continue
+                    }
+                }
+                if !otherVideos.isEmpty,
+                   SidecarAssociator.ownerCandidates(for: stem, isNFO: ext == "nfo").contains(where: {
+                       otherVideos[VideoStem(parent: source, stem: $0.0)] != nil
+                   }) {
+                    issues.append(PlanIssue(code: "companionOwner", message:
+                        "Another video now matches the source companion \"\(entry.source.leafName)\". Rescan before renaming.",
+                        fileID: entry.groupID))
+                    continue
+                }
+            }
+            guard let parent = parentKey(entry) else { continue }
+            let name = entry.destinationLeaf as NSString
+            let ext = name.pathExtension.lowercased()
             let candidates = SidecarAssociator.ownerCandidates(for: name.deletingPathExtension, isNFO: ext == "nfo")
             let matches = candidates.compactMap { owners[VideoStem(parent: parent, stem: $0.0)] }
             if matches != [.included(entry.groupID)] {

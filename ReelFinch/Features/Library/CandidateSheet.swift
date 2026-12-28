@@ -5,6 +5,7 @@ import ReelFinchProviders
 @MainActor
 struct CandidateSheet: View {
     let model: LibraryModel
+    let onManualEdit: @MainActor (LibraryRow) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openSettings) private var openSettings
     @State private var reviewRows: [LibraryRow]
@@ -17,8 +18,10 @@ struct CandidateSheet: View {
     @State private var resolutionError: String?
     @State private var sessionIsActive = true
 
-    init(row: LibraryRow, model: LibraryModel, reviewRows: [LibraryRow] = []) {
+    init(row: LibraryRow, model: LibraryModel, reviewRows: [LibraryRow] = [],
+         onManualEdit: @escaping @MainActor (LibraryRow) -> Void) {
         self.model = model
+        self.onManualEdit = onManualEdit
         let index = reviewRows.firstIndex(where: { $0.id == row.id })
         _reviewRows = State(initialValue: index == nil ? [row] : reviewRows)
         _reviewIndex = State(initialValue: index ?? 0)
@@ -30,9 +33,11 @@ struct CandidateSheet: View {
         // A freshly filled ID is an edit. Do not resurface cached candidates
         // or trigger optional thumbnail requests before an explicit search.
         let pending = draft.pendingFilenameID != nil && draft.pendingFilenameID == request
-        let results = pending ? [] : model.candidateRows(for: sourceRow.id, matching: request)
+        let isRetired = providerID == .jikan
+        let results = pending || isRetired ? [] : model.candidateRows(for: sourceRow.id, matching: request)
         let selected = results.first(where: { $0.id == selectedID })
-        let searchError = pending ? nil : model.candidateSearchError(for: sourceRow.id, matching: request)
+        let existing = results.isEmpty ? model.currentRow(for: sourceRow.snapshot) : nil
+        let searchError = pending || isRetired ? nil : model.candidateSearchError(for: sourceRow.id, matching: request)
         let setupMessage = model.settings.providerSetupMessage(for: providerID)
 
         VStack(alignment: .leading, spacing: 0) {
@@ -50,10 +55,9 @@ struct CandidateSheet: View {
                                       provider: providerID, draft: $draft,
                                       filenameHint: filenameHint,
                                       isBusy: model.isBusy,
-                                      serviceNotice: model.settings.providerServiceNotice(for: providerID),
                                       isAnimeProvider: providerID == .jikan, airedOrder: settings.episodeOrder == .aired,
                                       showCatalogPosters: $settings.showCatalogPosters, requestIsValid: request != nil,
-                                      sourceEpisodesAreValid: parsedAnimeEpisodes != nil, canSearch: canSearch,
+                                      canSearch: canSearch,
                                       search: search)
                     .padding(.horizontal, 24)
                     .padding(.vertical, 16)
@@ -73,7 +77,7 @@ struct CandidateSheet: View {
             .disabled(model.isBusy)
             .overlay {
                 if results.isEmpty {
-                    CandidateSearchPlaceholder(isBusy: model.isBusy, searchCompleted: !pending && model.candidateSearchCompleted(for: sourceRow.id, matching: request),
+                    CandidateSearchPlaceholder(isBusy: model.isBusy, searchCompleted: !pending && !isRetired && model.candidateSearchCompleted(for: sourceRow.id, matching: request),
                                                error: searchError, provider: providerID.displayName,
                                                cancellationRequested: searchCancellationRequested,
                                                isMusic: currentRow.isMusic, canSearch: canSearch, retry: search,
@@ -83,15 +87,19 @@ struct CandidateSheet: View {
             .accessibilityIdentifier("candidateList")
             Divider()
             CandidateSelectionHost(candidate: selected, resolutionError: selected == nil ? nil : resolutionError,
-                                   store: model.artwork, source: model.artwork.source(for: selected?.poster, row: sourceRow.id))
+                                   existing: existing, isRetired: isRetired, store: model.artwork,
+                                   source: previewSource(selected: selected, existing: pending ? nil : existing))
                 .padding(.horizontal, 24)
                 .padding(.vertical, 12)
                 .frame(height: 150)
             Divider()
             CandidateReviewFooter(isQueue: reviewRows.count > 1, isBusy: model.isBusy,
                                   isResolving: resolutionRowID != nil, cancellationRequested: searchCancellationRequested,
-                                  resultsCount: results.count, needsAnimeMapping: needsAnimeSourceEpisodes,
+                                  resultsCount: results.count, isRetired: isRetired,
                                   canChoose: selected != nil && canChoose,
+                                  canEditManually: model.canUseCandidateSheet && resolutionRowID == nil &&
+                                      model.editingRow(for: sourceRow.snapshot) != nil,
+                                  editManually: { editManually(existing) },
                                   close: cancelAndClose, stop: stopSearch, choose: choose)
         }
         .frame(minWidth: 640, idealWidth: 700, minHeight: 600, idealHeight: 680)
@@ -109,15 +117,30 @@ struct CandidateSheet: View {
     private var sourceRow: LibraryRow { reviewRows[reviewIndex] }
 
     private var currentRow: LibraryRow {
-        model.rows.first(where: { $0.id == sourceRow.id }) ?? sourceRow
+        model.currentRow(for: sourceRow.snapshot) ?? sourceRow
     }
 
     private var rowIsAvailable: Bool {
-        model.rows.contains { $0.id == sourceRow.id && $0.snapshot == sourceRow.snapshot && $0.statusKind != .skipped }
+        guard let row = model.currentRow(for: sourceRow.snapshot) else { return false }
+        return row.statusKind != .skipped
     }
 
     private var providerID: ProviderID {
         currentRow.isMusic ? model.settings.musicProviderID : model.settings.providerID
+    }
+
+    private func previewSource(selected: CandidateRow?, existing: LibraryRow?) -> ArtworkSource? {
+        if let selected { return model.artwork.source(for: selected.poster, row: sourceRow.id) }
+        guard let existing, !existing.isMusic else { return nil }
+        return model.artwork.source(for: existing, activeCatalog: providerID)
+    }
+
+    private func editManually(_ presented: LibraryRow?) {
+        guard sessionIsActive, model.canUseCandidateSheet, resolutionRowID == nil,
+              let presented, presented.id == sourceRow.id,
+              let row = model.editingRow(for: presented.snapshot), row.metadata == presented.metadata else { return }
+        sessionIsActive = false
+        onManualEdit(row)
     }
 
     private var request: CatalogSearchRequest? {
@@ -137,7 +160,7 @@ struct CandidateSheet: View {
     }
 
     private var canSearch: Bool {
-        model.canUseCandidateSheet && model.editingRow(for: sourceRow.id)?.snapshot == sourceRow.snapshot &&
+        model.canUseCandidateSheet && model.editingRow(for: sourceRow.snapshot) != nil &&
             resolutionRowID == nil &&
             model.settings.providerSetupMessage(for: providerID) == nil &&
             request != nil
@@ -327,12 +350,10 @@ private struct CandidateSearchHeader: View {
     @Binding var draft: CandidateSearchDraft
     let filenameHint: CatalogSearchRequest?
     let isBusy: Bool
-    let serviceNotice: String?
     let isAnimeProvider: Bool
     let airedOrder: Bool
     @Binding var showCatalogPosters: Bool
     let requestIsValid: Bool
-    let sourceEpisodesAreValid: Bool
     let canSearch: Bool
     let search: () -> Void
 
@@ -343,15 +364,9 @@ private struct CandidateSearchHeader: View {
                 Text(provider.displayName).font(.callout).foregroundStyle(.secondary)
                 Spacer(minLength: 6)
                 if isAnimeProvider {
-                    Picker("Anime Search Type", selection: $draft.animeSearchKind) {
-                        Text("Series / Episodes").tag(MediaKind.series)
-                        Text("Movie").tag(MediaKind.movie)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 210)
-                    .disabled(isBusy)
-                    .accessibilityIdentifier("animeSearchType")
+                    Label("Jikan search retired", systemImage: "info.circle")
+                        .font(.callout)
+                        .accessibilityIdentifier("candidateProviderNotice")
                 } else if !row.isMusic {
                     Picker("Media Type", selection: Binding(get: { draft.videoKind }, set: {
                         draft.selectVideoKind($0, provider: provider)
@@ -376,7 +391,8 @@ private struct CandidateSearchHeader: View {
                 .accessibilityIdentifier("candidateRelativePath")
             CandidateLookupFields(draft: $draft, provider: provider, isMusic: row.isMusic,
                                   isBusy: isBusy, canSearch: canSearch, search: search)
-            if let hint = filenameHint {
+                .disabled(isAnimeProvider)
+            if !isAnimeProvider, let hint = filenameHint {
                 HStack(spacing: 8) {
                     let catalog = hint.field == .imdbID ? "IMDb" : provider.displayName
                     Label("Unverified filename ID", systemImage: "tag")
@@ -389,17 +405,17 @@ private struct CandidateSearchHeader: View {
                         .accessibilityIdentifier("candidateUseFilenameID")
                 }
             }
-            if draft.field == .title && !draft.yearIsValid && !row.isMusic {
+            if !isAnimeProvider && draft.field == .title && !draft.yearIsValid && !row.isMusic {
                 Label("Enter a year from 1 to 9,999, or leave it blank.", systemImage: "info.circle")
                     .font(.caption)
-            } else if !requestIsValid && draft.field != .title {
+            } else if !isAnimeProvider && !requestIsValid && draft.field != .title {
                 Text(draft.field == .imdbID
                     ? "Enter the IMDb title ID starting with tt. Leave out the web address."
                     : "Enter only the numeric catalog ID for the selected media type.")
                     .accessibilityIdentifier("candidateIDGuidance")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            } else if !requestIsValid && !draft.title.isEmpty && draft.yearIsValid {
+            } else if !isAnimeProvider && !requestIsValid && !draft.title.isEmpty && draft.yearIsValid {
                 Label("Check the search fields and language. Use a title without a path or web address.", systemImage: "info.circle")
                     .font(.caption)
             }
@@ -423,39 +439,17 @@ private struct CandidateSearchHeader: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            if provider == .iTunes || provider == .jikan {
+            if provider == .iTunes {
                 Label("No account or API key needed.", systemImage: "checkmark.circle")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            }
-            if let serviceNotice {
-                Label(serviceNotice, systemImage: "info.circle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("candidateProviderNotice")
             }
             if row.isMusic {
                 Text("Choose the correct artist and release. Disc and track positions must belong to that release; missing catalog facts remain unknown.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            } else if isAnimeProvider, draft.animeSearchKind == .series {
-                TextField("MyAnimeList Entry Episodes, e.g. 1, 2", text: $draft.animeSourceEpisodes)
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(isBusy)
-                    .accessibilityIdentifier("animeSourceEpisodes")
-                if !sourceEpisodesAreValid {
-                    Label("Before choosing a match, enter distinct episode numbers from 1 to 99,999, separated by commas.", systemImage: "info.circle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Text("Enter the episode numbers from the exact MyAnimeList entry you choose. Any prefilled filename numbers are unverified. Use positive numbers separated by commas; do not enter a range.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("Seasons, parts and specials may be separate MyAnimeList entries. After this match resolves, review an explicit series, season and episode mapping for your server. Jikan does not supply a Plex or Jellyfin order.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             } else if isAnimeProvider {
-                Text("Choose the exact MyAnimeList movie entry and release year. A year in the filename does not establish whether the file is a movie or an episode.")
+                Text("No search is sent to another catalog.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if draft.field == .title {
@@ -636,7 +630,7 @@ private struct CandidateReviewNavigation: View {
             HStack(spacing: 8) {
                 if metadataConfirmed { Text("Metadata confirmed.") }
                 else { Text("Match not confirmed.") }
-                Text("Use a match for each file. Previous and Next leave metadata unchanged.")
+                Text("Previous and Next leave metadata unchanged.")
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -651,6 +645,8 @@ private struct CandidateReviewNavigation: View {
 private struct CandidateSelectionHost: View {
     let candidate: CandidateRow?
     let resolutionError: String?
+    let existing: LibraryRow?
+    let isRetired: Bool
     let store: WorkspaceArtwork
     let source: ArtworkSource?
 
@@ -664,7 +660,28 @@ private struct CandidateSelectionHost: View {
                     .help(resolutionError)
                     .accessibilityIdentifier("candidateResolutionError")
             }
-            if let candidate {
+            if let existing {
+                HStack(spacing: 14) {
+                    if let source {
+                        PosterPreviewButton(store: store, source: source, title: existing.title, width: 70)
+                    }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Current File").font(.caption).foregroundStyle(.secondary)
+                        Text(existing.title).font(.headline).lineLimit(2).help(existing.title)
+                            .accessibilityIdentifier("candidateCurrentTitle")
+                        Text(existing.matchLabel).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                        if isRetired {
+                            Label("Edit metadata offline and keep your current video catalog.", systemImage: "pencil")
+                                .font(.callout)
+                                .accessibilityIdentifier("candidateManualGuidance")
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .id(existing.id)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("candidateCurrentFile")
+            } else if let candidate {
                 HStack(alignment: .top, spacing: 14) {
                     if let source {
                         PosterPreviewButton(store: store, source: source, title: candidate.title,
@@ -689,8 +706,10 @@ private struct CandidateReviewFooter: View {
     let isResolving: Bool
     let cancellationRequested: Bool
     let resultsCount: Int
-    let needsAnimeMapping: Bool
+    let isRetired: Bool
     let canChoose: Bool
+    let canEditManually: Bool
+    let editManually: () -> Void
     let close: () -> Void
     let stop: () -> Void
     let choose: () -> Void
@@ -725,16 +744,19 @@ private struct CandidateReviewFooter: View {
                 Text("\(resultsCount) catalog results").font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Button(action: choose) {
-                if needsAnimeMapping { Text("Review Episode Mapping…") }
-                else { Text("Use This Match") }
+            if resultsCount == 0 && !isBusy {
+                Button("Edit Metadata…", systemImage: "pencil", action: editManually)
+                    .disabled(!canEditManually)
+                    .help("Edit the current file offline without searching or changing the selected catalog.")
+                    .accessibilityIdentifier("candidateEditManually")
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(!canChoose)
-            .help(needsAnimeMapping
-                ? "Resolve the exact MyAnimeList entry, then review this file’s destination episode mapping"
-                : "Confirm this exact catalog match for the current file")
-            .accessibilityIdentifier("useCandidate")
+            Button("Use This Match", action: choose)
+                .buttonStyle(.borderedProminent)
+                .disabled(isRetired || !canChoose)
+                .help(isRetired
+                    ? "Choose another video catalog in Provider Settings or edit metadata offline."
+                    : "Confirm this exact catalog match for the current file")
+                .accessibilityIdentifier("useCandidate")
         }
         .padding(16)
     }
@@ -779,24 +801,21 @@ private struct CandidateSearchPlaceholder: View {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Button("Retry Search", action: retry).disabled(!canSearch)
-                    Text("You can also cancel this sheet and use Edit Metadata… to continue offline.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 } else if cancellationRequested {
                     ContentUnavailableView("Search Cancelled", systemImage: "stop.circle",
-                                           description: Text("Your reviewed metadata is preserved. Search again when you are ready, or cancel this sheet and use Edit Metadata… offline."))
+                                           description: Text("Your reviewed metadata is preserved. Search again or use Edit Metadata… offline."))
                     Button("Search Again", action: retry).disabled(!canSearch)
                 } else if searchCompleted {
                     if isMusic {
                         ContentUnavailableView("No Matches", systemImage: "magnifyingglass",
-                                               description: Text("Try another track title, artist, album or year in the search fields above. Leave optional fields blank to broaden the search. Close this sheet and choose Edit Metadata… to continue offline."))
+                                               description: Text("Try another track title, artist, album or year. Leave optional fields blank to broaden the search."))
                     } else {
                         ContentUnavailableView("No Matches", systemImage: "magnifyingglass",
-                                               description: Text("Try another movie or series title, or cancel this sheet and use Edit Metadata… to name the file manually without a catalog."))
+                                               description: Text("Try another movie or series title, or use Edit Metadata… to work offline."))
                     }
                 } else {
                     ContentUnavailableView("Search the Catalog", systemImage: "magnifyingglass",
-                                           description: Text("Search for a title, or close this sheet and use Edit Metadata to name this file manually."))
+                                           description: Text("Search the selected catalog or use Edit Metadata… to name this file offline."))
                 }
             }
             .multilineTextAlignment(.center)

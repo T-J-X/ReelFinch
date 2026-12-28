@@ -7,6 +7,7 @@ public enum ProviderError: Error, Sendable, Equatable, LocalizedError {
     case unsupportedOrder, unsupportedLookup, missingEpisode, noCandidate, invalidated
     case ambiguousMusicTrack
     case missingProviderContact
+    case jikanRetired
 
     public var errorDescription: String? {
         switch self {
@@ -27,6 +28,7 @@ public enum ProviderError: Error, Sendable, Equatable, LocalizedError {
         case .invalidated: "Credentials changed. Start a new catalog search."
         case .ambiguousMusicTrack: "This recording has an ambiguous or missing release track. Choose another release or enter the track information manually."
         case .missingProviderContact: "MusicBrainz requires a maintainer contact. Add a public HTTPS contact URL or email address in Settings."
+        case .jikanRetired: "ReelFinch retired Jikan search after its announced 1 October 2026 cutoff. Your reviewed metadata is unchanged. You can enter metadata manually."
         }
     }
 }
@@ -59,15 +61,22 @@ public protocol ProviderHTTPTransport: Sendable {
     func send(_ request: ProviderHTTPRequest, maximumBytes: Int) async throws -> ProviderHTTPResponse
 }
 
+/// Historical Jikan URLs are valid only for injected catalog fixtures.
+/// Both built-in transports reject them before any network operation.
+func validateNetworkRequest(_ request: ProviderHTTPRequest, maximumBytes: Int) throws {
+    guard maximumBytes > 0 else { throw ProviderError.invalidRequest }
+    try validateProviderURL(request.url)
+    try Task.checkCancellation()
+    guard request.url.host != "api.jikan.moe" else { throw ProviderError.jikanRetired }
+}
+
 #if os(Linux)
 /// Offline test host. Inject a fixture transport to exercise a provider.
 /// FoundationNetworking lacks the native transport's bounded async byte stream.
 public struct URLSessionProviderTransport: ProviderHTTPTransport {
     public init() {}
     public func send(_ request: ProviderHTTPRequest, maximumBytes: Int) async throws -> ProviderHTTPResponse {
-        guard maximumBytes > 0 else { throw ProviderError.invalidRequest }
-        try validateProviderURL(request.url)
-        try Task.checkCancellation()
+        try validateNetworkRequest(request, maximumBytes: maximumBytes)
         throw ProviderError.offline
     }
 }
@@ -95,9 +104,7 @@ public struct URLSessionProviderTransport: ProviderHTTPTransport {
         session = URLSession(configuration: configuration, delegate: RejectRedirects(), delegateQueue: nil)
     }
     public func send(_ request: ProviderHTTPRequest, maximumBytes: Int) async throws -> ProviderHTTPResponse {
-        guard maximumBytes > 0 else { throw ProviderError.invalidRequest }
-        try validateProviderURL(request.url)
-        try Task.checkCancellation()
+        try validateNetworkRequest(request, maximumBytes: maximumBytes)
         var urlRequest = URLRequest(url: request.url)
         urlRequest.httpMethod = request.method
         urlRequest.allHTTPHeaderFields = request.headers
@@ -197,8 +204,8 @@ struct ProviderPayload: Sendable {
     }
 }
 
-/// A connection test must reach the selected transport. Scope this to a
-/// single task so a concurrent library search can still use its own cache.
+/// An available catalog's connection test bypasses cached replies. Keep
+/// that choice local to this task so concurrent searches retain their cache.
 private enum ConnectionProbe {
     @TaskLocal static var active = false
 }

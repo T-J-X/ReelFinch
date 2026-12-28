@@ -6,6 +6,10 @@
 
 **Preview Names** and **Review Changes** share the same association, naming and conflict checks. The preview can render unconfirmed hints. It returns display rows only. Review binds the generation, paths, directory evidence and canonical digest to the confirmed plan. Only that frozen plan can proceed to Apply. Cancelling during planning discards the partial work before preflight.
 
+For a verified volume, each comparison rereads the immediate contents of every included primary file’s parent once, including entries omitted by the media scanner. An extra file, a directory named like a movie or a newly ambiguous subtitle can block the proposal. A listing never adds files to the selection. A changed source parent requires a rescan. On a volume without a stable identifier, Preview Names labels its scan-only result.
+
+The planner checks for another video that matches a moving subtitle’s **current** name as well as its proposed name. Keep each IDX/SUB pair in one group with the same output folder and exact stem. A third half at either location blocks a move, even if the video stays put. Live preflight and the execution checkpoints repeat the association checks.
+
 The worker builds one immutable view of the plan, including row positions, counts, paths and blockers. Changing the selection reuses it. A duplicate entry ID or invalid digest prevents Apply. Apply rechecks the generation, digest and exact reviewed root paths before handing the plan to the coordinator for live checks. Only recovery can reconcile a nonempty plan with no remaining file changes.
 
 For new library folders, preflight indexes each missing destination by root and path components. A planned directory must be a prefix of a requested missing parent. This index answers only whether the folder is used. Live ancestor identity, destination, collision and volume checks still run.

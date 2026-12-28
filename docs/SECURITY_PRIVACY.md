@@ -1,6 +1,6 @@
 # Security and privacy architecture
 
-> Current scope includes music, explicit Jikan anime matching, reviewed same-volume file destinations and missing library-folder creation. See [SCOPE_UPDATES.md](SCOPE_UPDATES.md). Server integration, tag editing, media uploads and cross-volume copying remain excluded. Actual evidence is recorded in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+> Current scope includes music, offline anime naming and existing MyAnimeList mappings, reviewed same-volume file destinations and missing library-folder creation. See [SCOPE_UPDATES.md](SCOPE_UPDATES.md). Server integration, tag editing, media uploads and cross-volume copying remain excluded. Actual evidence is recorded in [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
 
 This is an implementation contract, not a completed security audit.
 
@@ -17,7 +17,7 @@ Resolve security-scoped bookmarks, refresh stale grants while authorised, balanc
 | Scan folder | Nothing | File inventory, relative paths, parsed name evidence |
 | Match through TMDb/TheTVDB | Selected search title, year/kind/episode evidence as supported, locale, provider IDs, service credential | Full absolute paths, unrelated filenames, media payloads, bookmarks |
 | Match through iTunes/MusicBrainz | Selected textual title/artist/album and catalog identifiers; MusicBrainz additionally receives the deliberately configured contact in its User-Agent | Audio bytes, full local paths, tags not explicitly entered as query metadata, bookmarks |
-| Match through Jikan/MyAnimeList | Selected anime search title and exact entry/episode identifiers; no account credential | Full local paths, media bytes, destination layout and user-reviewed server mapping |
+| Review existing MyAnimeList mapping | Nothing. The built-in transport blocks the former Jikan host. | Entry and episode details, source paths, media and reviewed mapping |
 | Fetch catalog details | Provider record ID and requested locale | Local media file content |
 | Show online movie and TV posters, off by default | Selected image path and rendition to the catalog’s HTTPS artwork host | API key, session token, local paths, media, directory listings and file IDs |
 | Choose a local poster | Nothing | Only the explicitly selected image is read. The decoded preview is held in memory for this workspace. |

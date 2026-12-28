@@ -12,12 +12,27 @@ enum CredentialError: LocalizedError {
     }
 }
 
+enum CredentialPresence: Sendable {
+    case pending, missing, saved, unavailable
+
+    var allowsSaving: Bool { self == .missing || self == .saved }
+}
+
 /// Credential values are never persisted in app preferences or returned to presentation state.
 actor CredentialStore {
     private let service: String
     private let worker = AppStorageWorker()
 
     init(service: String = "app.reelfinch.catalogs") { self.service = service }
+
+    func presence(of account: String) async -> CredentialPresence {
+        do {
+            guard let value = try await read(account), !value.isEmpty else { return .missing }
+            return .saved
+        } catch {
+            return .unavailable
+        }
+    }
 
     func read(_ account: String) async throws -> String? {
         let service = service

@@ -394,6 +394,20 @@ final class ReelFinchUITests: XCTestCase {
         let preview = app.buttons["previewPoster"]
         require(exactText("Local artwork"), on: preview)
 
+        // Opening the match sheet must keep a chosen local image available
+        // without starting a search or changing the saved movie title.
+        openMatch(for: movie, in: app)
+        let current = element("candidateCurrentFile", in: app)
+        require(exactText("North Pier"), on: current.staticTexts["candidateCurrentTitle"])
+        require(exactText("Local artwork"), on: current.buttons["previewPoster"])
+        clickReady(current.buttons["previewPoster"])
+        let candidatePreview = element("renderedPosterPreview", in: app)
+        XCTAssertTrue(candidatePreview.waitForExistence(timeout: 10))
+        clickReady(app.buttons["closePosterPreview"])
+        XCTAssertTrue(candidatePreview.waitForNonExistence(timeout: 5))
+        closeMatch(in: app)
+        require(exactText("Local artwork"), on: preview)
+
         // The rail thumbnail is decorative. Follow the same source button and
         // inspect the selected file's larger preview through the inspector.
         chooseSegment("Dual Rail", in: "libraryLayoutMode", app: app)
@@ -427,26 +441,74 @@ final class ReelFinchUITests: XCTestCase {
         try source.assertContents()
     }
 
-    func testCredentialFreeMatchReadinessWithoutSubmittingSearch() {
-        // A missing token would mask a sheet that incorrectly disables every lookup.
-        let app = launch(fixture: true, argumentDefaults: ["-provider", "jikan"])
+    func testCredentialFreeMatchReadinessWithoutSubmittingSearch() throws {
+        // An unavailable video provider must not block a music-only selection.
+        var source = try ImportFixture()
+        defer { source.remove() }
+        let name = "Harbor.flac"
+        try source.add([movie, name])
+        let app = launch(session: source.session, argumentDefaults: ["-provider", "jikan", "-musicProvider", "iTunes"])
         defer { app.terminate() }
-        let name = "Arrival.2016.1080p.mkv"
-        let file = element("libraryTable", in: app).staticTexts[name].firstMatch
-        clickReady(file)
+        loadFolder(source, in: app)
+        assertInclusion([movie: true, name: true], in: app)
+        let match = app.buttons["matchFiles"]
+        require(NSPredicate(format: "enabled == NO"), on: match)
+        selectFile(movie, in: source, app: app)
+        require(NSPredicate(format: "enabled == NO"), on: match)
+        selectFile(name, in: source, app: app)
+        require(NSPredicate(format: "enabled == YES"), on: match)
+        clickReady(app.buttons["workspaceCatalogs"])
+        require(exactText("Ready to Search"), on: element("catalogSheetReadiness", in: app))
+        require(NSPredicate(format: "enabled == YES"), on: app.buttons["catalogSheetSearch"])
+        let done = app.buttons["catalogSheetDone"]
+        clickReady(done)
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        require(NSPredicate(format: "enabled == YES"), on: match)
         openMatch(for: name, in: app)
         let search = app.buttons["runCandidateSearch"]
         let title = app.textFields["candidateSearch"]
-        XCTAssertTrue(app.staticTexts["Jikan (MyAnimeList)"].firstMatch.waitForExistence(timeout: 5))
-        require(exactText("Arrival"), on: title)
+        XCTAssertTrue(app.staticTexts["iTunes"].firstMatch.waitForExistence(timeout: 5))
+        replaceDraft(title, with: "Harbor")
         require(NSPredicate(format: "enabled == YES"), on: search)
-        replaceDraft(title, with: "../private.mkv")
+        replaceDraft(title, with: "../private.flac")
         require(NSPredicate(format: "enabled == NO"), on: search)
-        replaceDraft(title, with: "Synthetic Film")
+        replaceDraft(title, with: "Synthetic Track")
         require(NSPredicate(format: "enabled == YES"), on: search)
         require(NSPredicate(format: "enabled == NO"), on: app.buttons["useCandidate"])
         closeMatch(in: app)
-        XCTAssertTrue(file.exists)
+        assertInclusion([movie: true, name: true], in: app)
+        try source.assertContents()
+    }
+
+    func testRetiredJikanKeepsManualReviewWithoutSubmittingSearch() throws {
+        var source = try ImportFixture()
+        defer { source.remove() }
+        try source.add([movie, subtitle])
+        let app = launch(session: source.session, argumentDefaults: ["-provider", "jikan"])
+        defer { app.terminate() }
+        loadFolder(source, in: app)
+        assertInclusion([movie: true], in: app)
+        editMovie(in: source, usingShortcut: true, app: app)
+        openMatch(for: movie, in: app)
+        XCTAssertTrue(app.staticTexts["Jikan (MyAnimeList)"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(element("candidateProviderNotice", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(element("candidateManualGuidance", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(element("candidateProviderSettings", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["No Matches"].firstMatch.exists)
+        require(NSPredicate(format: "enabled == NO"), on: app.buttons["runCandidateSearch"])
+        require(NSPredicate(format: "enabled == NO"), on: app.buttons["useCandidate"])
+        require(exactText("North Pier"), on: element("candidateCurrentTitle", in: app))
+        clickReady(app.buttons["candidateEditManually"])
+        XCTAssertTrue(app.buttons["runCandidateSearch"].waitForNonExistence(timeout: 5))
+        require(exactText(source.root.appending(path: movie).path), on: element("manualSourcePath", in: app))
+        require(NSPredicate(format: "value == %@", "North Pier"), on: app.textFields["manualTitle"])
+        require(NSPredicate(format: "value == %@", "2024"), on: app.textFields["manualYear"])
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.buttons["saveMetadata"].waitForNonExistence(timeout: 5))
+        let proposal = element("workspaceComparison", in: app).staticTexts["newComparisonName"]
+        require(exactText("North Pier (2024).mkv"), on: proposal)
+        assertInclusion([movie: true], in: app)
+        try source.assertContents()
     }
 
     private func openMatch(for name: String, in app: XCUIApplication) {

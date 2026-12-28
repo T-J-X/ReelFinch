@@ -20,9 +20,9 @@ struct LibraryInspector: View {
                         .foregroundStyle(.secondary)
                     InspectorActionRow {
                         Button("Include Selected") { model.includeSelection(true) }
-                            .disabled(model.isBusy)
+                            .disabled(!model.canStartWorkspaceAction)
                         Button("Exclude Selected") { model.includeSelection(false) }
-                            .disabled(model.isBusy)
+                            .disabled(!model.canStartWorkspaceAction)
                     }
                     if model.canBatchEdit {
                         Button(action: model.prepareBatchMetadata) {
@@ -38,15 +38,18 @@ struct LibraryInspector: View {
                     LocalPosterControls(model: model, row: row)
                         .id(row.id)
                     InspectorFileDetails(row: row, currentPath: model.currentPath(for: row))
-                    if !model.visibleRows.contains(where: { $0.id == row.id }) {
+                    if model.visibleRow(for: row.id) == nil {
                         Label("This selected file is hidden by the current search or filters. Its inclusion is unchanged.", systemImage: "line.3.horizontal.decrease.circle")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("selectedFileHiddenByFilters")
                     }
-                    Toggle("Include in Rename Review", isOn: Binding(get: { row.included }, set: { model.setIncluded(row.id, $0) }))
-                        .disabled(model.isBusy || row.statusKind == .skipped)
+                    Toggle("Include in Rename Review", isOn: Binding(
+                        get: { model.isIncluded(row.id) },
+                        set: { model.setIncluded($0, for: [row], requiringSelection: true) }
+                    ))
+                        .disabled(!model.canStartWorkspaceAction || row.statusKind == .skipped)
                         .help("Included files enter the review even when hidden by a filter.")
                     Divider()
                     InspectorMatchDetails(row: row)
@@ -56,18 +59,18 @@ struct LibraryInspector: View {
                     Divider()
                     InspectorMetadataActions(model: model, row: row, editingRow: $editingRow, candidateRow: $candidateRow)
                     if row.metadata?.anime != nil {
-                        Button("Review Anime Mapping…") { model.prepareAnimeMapping(row.id) }
+                        Button("Review Anime Mapping…") { model.prepareAnimeMapping(row) }
                             .disabled(!model.canStartWorkspaceAction)
                             .help("Starts from the original MyAnimeList catalog evidence and requires a new review of target title, year, season and episodes.")
                             .accessibilityIdentifier("reviewAnimeMapping")
                     } else if row.canResetToProvider {
-                        Button("Reset to Provider Metadata") { model.resetToProvider(row.id) }
-                            .disabled(model.isBusy)
+                        Button("Reset to Provider Metadata") { model.resetToProvider(row) }
+                            .disabled(!model.canStartWorkspaceAction)
                             .accessibilityIdentifier("resetToProvider")
                     }
                     if !row.sidecarNames.isEmpty {
                         Divider()
-                        InspectorSidecars(names: row.sidecarNames, isIncluded: row.included)
+                        InspectorSidecars(names: row.sidecarNames, isIncluded: model.isIncluded(row.id))
                     }
                     Divider()
                     InspectorNamingDetails(settings: model.settings, isMusic: row.isMusic)
@@ -372,15 +375,19 @@ private struct InspectorMetadataActions: View {
                     .foregroundStyle(.secondary)
                 Button("Provider Settings…", action: showProviderSettings)
                     .accessibilityIdentifier("inspectorProviderSettings")
-            } else if provider == .iTunes || provider == .jikan {
+            } else if provider == .iTunes {
                 Text("No account or API key needed for this catalog.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             InspectorActionRow {
-                Button("Choose Match…") { candidateRow = row }
+                Button("Choose Match…") {
+                    if model.selectedRow?.id == row.id, let current = model.editorSource(for: row) { candidateRow = current }
+                }
                     .accessibilityIdentifier("chooseMatch")
-                Button("Edit Metadata…") { editingRow = row }
+                Button("Edit Metadata…") {
+                    if model.selectedRow?.id == row.id, let current = model.editorSource(for: row) { editingRow = current }
+                }
                     .help("Enter metadata manually without a catalog or internet connection")
                     .accessibilityLabel("Edit Metadata")
                     .accessibilityIdentifier("editMetadata")
@@ -389,7 +396,7 @@ private struct InspectorMetadataActions: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .disabled(model.isBusy || row.statusKind == .skipped)
+        .disabled(!model.canStartWorkspaceAction || row.statusKind == .skipped)
     }
 
     private func showProviderSettings() {

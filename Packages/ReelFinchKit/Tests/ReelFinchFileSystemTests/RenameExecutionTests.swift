@@ -150,7 +150,7 @@ struct RenameExecutionTests {
     }
 
     @Test("An in-place companion cannot acquire a second owner after review",
-          arguments: ["Film (2020).mp4", "Film (2020).en.M4V"])
+          arguments: ["Old.mp4", "Old.en.M4V", "Film (2020).mp4", "Film (2020).en.M4V"])
     func competingVideoAfterReview(_ lateName: String) async throws {
         let fixture = try FileSystemFixture()
         defer { fixture.remove() }
@@ -178,7 +178,7 @@ struct RenameExecutionTests {
         }
         #expect(blockers.map(\.code) == ["companionOwner"])
         #expect(try await engine.history().isEmpty)
-        #expect(try fixture.names() == [lateName, "Old.en.srt", "Old.mkv"])
+        #expect(try fixture.names() == [lateName, "Old.en.srt", "Old.mkv"].sorted())
         #expect(try fixture.contents("Old.mkv") == "original video")
         #expect(try fixture.contents("Old.en.srt") == "original subtitle")
         #expect(try fixture.contents(lateName) == "other video")

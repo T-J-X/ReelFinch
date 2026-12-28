@@ -324,6 +324,24 @@ extension ExecutionGroupTests {
         try checks.check(folder, revision: { revision(1) }, listing: { (["A.mkv", "A.mp4"], []) })
     }
 
+    @Test("A new source owner interrupts an active group even after its video has been staged",
+          arguments: ["Film.mp4", "Film.en.m4v"])
+    func lateSourceCompetition(_ other: String) throws {
+        let video = entry(1, "Film.mkv", "Movie.mkv")
+        let track = entry(2, "Film.en.srt", "Movie.en.srt", group: video.groupID, kind: .sidecar)
+        let group = [video, track]
+        let folder = sourceDirectory(video.source)
+        let checks = CompanionCheckpoints(entries: group)
+        try checks.check(folder, revision: { revision(1) }, listing: { (["Film.mkv", "Film.en.srt"], []) })
+        checks.staged(video, in: group)
+        checks.didMove(in: parentKey(video.source), revision: { revision(2) })
+        let leaves = ["Stage.tmp", "Film.en.srt", other]
+        try checks.check(folder, revision: { revision(3) }, listing: { (leaves, [Data(other.utf8)]) })
+        #expect(throws: FileSystemError.self) {
+            try checks.check(folder, revision: { revision(4) }, listing: { (leaves, []) })
+        }
+    }
+
     @Test("Resolve ownership separately for each physical parent, including a newly created target")
     func lateTargetCompetition() throws {
         let target = RenameDestination(rootID: rootID, parentComponents: ["Movies"], parentIdentity: identity(2))
@@ -432,6 +450,62 @@ extension ExecutionGroupTests {
         let inventory = names.map { DestinationOccupant(destination: folder, leafName: $0) }
         try #require(plan.canApply && RenamePlanner.liveCompanionIssues(for: plan, destinationOccupants: inventory).isEmpty)
         try CompanionCheckpoints(entries: entries).check(folder, revision: { revision(1) }, listing: { (names, []) })
+    }
+
+    @Test("A stationary movie cannot conceal a third half of a renamed VobSub pair",
+          arguments: ["Film.en.SUB", "Film.fr.IDX"])
+    func stationaryVideoPair(_ additional: String) throws {
+        let movie = entry(1, "Film.mkv", "Film.mkv")
+        let index = entry(2, "Film.en.idx", "Film.fr.idx", group: movie.groupID, kind: .sidecar)
+        let subtitles = entry(3, "Film.en.sub", "Film.fr.sub", group: movie.groupID, kind: .sidecar)
+        let entries = [movie, index, subtitles]
+        let folder = sourceDirectory(movie.source)
+        let names = entries.map(\.source.leafName)
+        let checks = CompanionCheckpoints(entries: entries)
+        try checks.check(folder, revision: { revision(1) }, listing: { (names, []) })
+        let expanded = names + [additional]
+        let inventory = expanded.map { DestinationOccupant(destination: folder, leafName: $0) }
+        let plan = RenamePlan(rootID: rootID, rootIdentity: identity(1), generation: UUID(), entries: entries)
+        let issues = RenamePlanner.liveCompanionIssues(for: plan, destinationOccupants: inventory)
+        #expect(issues.map(\.code) == ["companionPair"])
+        #expect(issues.first?.fileID == movie.groupID)
+        #expect(throws: FileSystemError.self) {
+            try checks.check(folder, revision: { revision(2) }, listing: { (expanded, []) })
+        }
+    }
+
+    @Test("Two valid language suffixes cannot split an existing VobSub pair at a stationary movie")
+    func splitVobSubDestination() {
+        let movie = entry(1, "Film.mkv", "Film.mkv")
+        let index = entry(2, "Film.en.idx", "Film.fr.idx", group: movie.groupID, kind: .sidecar)
+        let subtitles = entry(3, "Film.en.sub", "Film.de.sub", group: movie.groupID, kind: .sidecar)
+        let folder = sourceDirectory(movie.source)
+        func liveIssues(_ entries: [RenameEntry]) -> [PlanIssue] {
+            let plan = RenamePlan(rootID: rootID, rootIdentity: identity(1), generation: UUID(), entries: entries)
+            let inventory = entries.map { DestinationOccupant(destination: folder, leafName: $0.source.leafName) }
+            return RenamePlanner.liveCompanionIssues(for: plan, destinationOccupants: inventory)
+        }
+
+        // A previously grouped text .sub alone does not establish a VobSub pair.
+        #expect(liveIssues([movie, subtitles]).isEmpty)
+        let valid = entry(3, "Film.en.sub", "Film.fr.sub", group: movie.groupID, kind: .sidecar)
+        #expect(liveIssues([valid, index, movie]).isEmpty)
+        let otherIndex = entry(4, "Film.de.IDX", "Film.fr.IDX", group: movie.groupID, kind: .sidecar)
+        let otherTrack = entry(5, "Film.de.SUB", "Film.fr.SUB", group: movie.groupID, kind: .sidecar)
+        // Different case can avoid exact filename collisions on APFSX, but a
+        // single output stem would still have four competing halves.
+        #expect(liveIssues([movie, index, valid, otherTrack, otherIndex]).map(\.code) == ["companionPair"])
+        let later = RenameDestination(rootID: rootID, parentComponents: ["Movies"], parentIdentity: nil)
+        let elsewhere = entry(3, "Film.en.sub", "Film.fr.sub", destination: later, group: movie.groupID, kind: .sidecar)
+        #expect(liveIssues([elsewhere, index, movie]).map(\.code) == ["companionPair"])
+        let entries = [movie, index, subtitles]
+        let issues = liveIssues(entries)
+        #expect(issues.map(\.code) == ["companionPair"])
+        #expect(issues.first?.fileID == movie.groupID)
+        #expect(throws: FileSystemError.self) {
+            try CompanionCheckpoints(entries: entries).check(folder, revision: { revision(1) },
+                listing: { (entries.map(\.source.leafName), []) })
+        }
     }
 
     @Test("A late track cannot switch to a future group's owner while its current movie is being staged")

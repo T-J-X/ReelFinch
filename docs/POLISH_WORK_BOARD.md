@@ -1,5 +1,16 @@
 # ReelFinch production-polish work board
 
+## Workspace and subtitle review · 28 December 2026
+
+The [signed parent and signing procedure](CLOUD_HANDOFF.md) apply to this checkpoint. See the [portable evidence](IMPLEMENTATION_STATUS.md) before starting native acceptance. The earlier boards below are historical.
+
+| Scope | Reviewed in cloud | Next check on a disposable Mac |
+| --- | --- | --- |
+| Workspace and manual editing | Selection, inclusion, stale rows and editor transitions | Open an unselected file from a context menu. Check duplicate paths, rapid Save & Previous and keyboard focus. |
+| Catalogs and artwork | Retired Jikan, independent credential state, local preference and poster consent | Verify isolated Keychain retry and removal. Check previews, dismissal and VoiceOver with the bundled fixture. |
+| Rename safety | Parent inventories, video ownership, IDX/SUB pairs and blocked swaps | Run the late-arrival and replaced-parent tests on both APFS variants. Verify Preview Names, Review Changes and History. |
+| Coordinator | Integrated source and independent regression reviews | Reconcile any newer signed head, compare the replayed tree and keep signing with the owner. |
+
 ## Stop boundaries and corrected catalog responses · 27 December 2026
 
 Continues the verified private tree `d70f46a49c0e7a4bebb135b29943dacdb27870c3`. The coordinator integrated the returned changes and owns the [current gate record](IMPLEMENTATION_STATUS.md). Recheck the [signed review parent](CLOUD_HANDOFF.md) and hand only the latest cumulative patch to Dot.

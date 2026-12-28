@@ -172,9 +172,12 @@ private struct LibraryRowsTable: View {
     var body: some View {
         Table(model.visibleRows, selection: $model.selection, sortOrder: $model.sortOrder) {
             TableColumn("Include") { row in
-                Toggle("Include \(row.currentName)", isOn: Binding(get: { row.included }, set: { model.setIncluded(row.id, $0) }))
+                Toggle("Include \(row.currentName)", isOn: Binding(
+                    get: { model.isIncluded(row.id) },
+                    set: { model.setIncluded($0, for: [row]) }
+                ))
                     .labelsHidden()
-                    .disabled(model.isBusy || row.statusKind == .skipped)
+                    .disabled(!model.canStartWorkspaceAction || row.statusKind == .skipped)
                     .help("Checked files enter the review. Selecting a row only shows its details.")
                     .accessibilityIdentifier("include-\(row.id.uuidString)")
             }
@@ -223,18 +226,23 @@ private struct LibraryRowsTable: View {
                 .width(min: 100, ideal: 150)
         }
         .contextMenu(forSelectionType: UUID.self) { ids in
-            Button("Include Selected Files") { model.setIncluded(ids, true) }
-                .disabled(ids.isEmpty || model.isBusy)
-            Button("Exclude Selected Files") { model.setIncluded(ids, false) }
-                .disabled(ids.isEmpty || model.isBusy)
+            let presented = ids.compactMap { model.visibleRow(for: $0) }
+            let available = presented.count == ids.count && presented.contains { $0.statusKind != .skipped }
+            Button("Include Selected Files") { model.setIncluded(true, for: presented) }
+                .disabled(!available || !model.canStartWorkspaceAction)
+            Button("Exclude Selected Files") { model.setIncluded(false, for: presented) }
+                .disabled(!available || !model.canStartWorkspaceAction)
             Divider()
-            Button("Choose Match…") { candidateRow = model.visibleRows.first { ids.contains($0.id) } }
-                .disabled(!canEdit(ids))
-            Button("Edit Metadata…") { editingRow = model.visibleRows.first { ids.contains($0.id) } }
-                .disabled(!canEdit(ids))
+            Button("Choose Match…") {
+                if let row = editorSource(ids) { candidateRow = row }
+            }
+            .disabled(editorSource(ids) == nil)
+            Button("Edit Metadata…") {
+                if let row = editorSource(ids) { editingRow = row }
+            }
+            .disabled(editorSource(ids) == nil)
         } primaryAction: { ids in
-            guard canEdit(ids) else { return }
-            editingRow = model.visibleRows.first { ids.contains($0.id) }
+            if let row = editorSource(ids) { editingRow = row }
         }
         .overlay {
             if model.visibleRows.isEmpty && !model.rows.isEmpty {
@@ -250,9 +258,11 @@ private struct LibraryRowsTable: View {
         .accessibilityIdentifier("libraryTable")
     }
 
-    private func canEdit(_ ids: Set<UUID>) -> Bool {
-        !model.isBusy && ids.count == 1 && model.visibleRows.contains { ids.contains($0.id) && $0.statusKind != .skipped }
+    private func editorSource(_ ids: Set<UUID>) -> LibraryRow? {
+        guard ids.count == 1, let id = ids.first, let presented = model.visibleRow(for: id) else { return nil }
+        return model.editorSource(for: presented)
     }
+
 }
 
 extension LibraryRow {

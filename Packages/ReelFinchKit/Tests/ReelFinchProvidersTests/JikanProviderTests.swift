@@ -28,6 +28,79 @@ private func fixtureProvider(_ transport: AnimeFixtureTransport) -> JikanProvide
 
 @Suite("Jikan anime catalog fixtures")
 struct JikanProviderTests {
+    @Test func retiredDefaultRejectsSearchAndResolutionOfAnEarlierResult() async throws {
+        let request = try CatalogSearchRequest(provider: .jikan, kind: .episode, value: "Moon Test", language: "en")
+        let fixture = AnimeFixtureTransport { _, _ in animeResponse("{\"data\":[\(animeRecord)]}") }
+        let earlier = try await request.search(using: fixtureProvider(fixture))
+        let match = try #require(earlier.candidates.first)
+        let provider = JikanProvider()
+        #expect(provider.identity == .jikan)
+        #expect(provider.capabilities.episodeOrders == [.absolute])
+        await #expect(throws: ProviderError.jikanRetired) { try await request.search(using: provider) }
+        await provider.clearCache()
+        await #expect(throws: ProviderError.jikanRetired) {
+            try await earlier.resolve(match, for: request, using: provider, season: nil, episodeNumbers: [12], order: .absolute)
+        }
+        #expect(earlier.matches(for: request).first?.identity == animeCandidate.identity)
+        #expect(await fixture.requests.count == 1)
+        #expect(ProviderError.jikanRetired.pausesCatalogBatch)
+        #expect(!ProviderError.noCandidate.pausesCatalogBatch)
+        #expect(!ProviderError.missingEpisode.pausesCatalogBatch)
+    }
+
+    @Test func retiredDefaultPreservesInputErrorsAndCancellation() async {
+        let provider = JikanProvider()
+        await #expect(throws: ProviderError.invalidRequest) {
+            try await provider.search(MetadataQuery(title: "../private/clip.mkv", kind: .movie))
+        }
+        await #expect(throws: ProviderError.unsupportedLookup) {
+            try await provider.lookupRecord(id: "420", kind: .series, language: "en")
+        }
+        await #expect(throws: ProviderError.unsupportedOrder) {
+            try await provider.resolve(animeCandidate, episodeNumbers: [1], order: .aired)
+        }
+        await #expect(throws: ProviderError.missingEpisode) {
+            try await provider.resolve(animeCandidate, episodeNumbers: [])
+        }
+        let cancelled = Task {
+            withUnsafeCurrentTask { task -> Void in task?.cancel() }
+            return try await provider.search(MetadataQuery(title: "Moon Test", kind: .movie))
+        }
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+    }
+
+    @Test func retiredHostCannotReachTheBuiltInTransport() throws {
+        let url = try providerURL(host: "api.jikan.moe", path: "/v4/anime")
+        #expect(throws: ProviderError.jikanRetired) {
+            try validateNetworkRequest(ProviderHTTPRequest(url: url), maximumBytes: 128)
+        }
+        let video = try providerURL(host: "api.themoviedb.org", path: "/3/search/movie")
+        try validateNetworkRequest(ProviderHTTPRequest(url: video), maximumBytes: 128)
+    }
+
+    @Test func emptySearchAndMissingEntryRemainDistinctFromRetirement() async throws {
+        let fixture = AnimeFixtureTransport { request, _ in
+            request.url.path == "/v4/anime" ? animeResponse(#"{"data":[]}"#) : animeResponse("{}", status: 404)
+        }
+        let provider = fixtureProvider(fixture)
+        let result = try await provider.search(MetadataQuery(title: "No such series", kind: .series))
+        #expect(result.isEmpty)
+        await #expect(throws: ProviderError.noCandidate) {
+            try await provider.resolve(animeCandidate, episodeNumbers: [1])
+        }
+        #expect(await fixture.requests.count == 2)
+    }
+
+    @Test(arguments: [ProviderError.offline, .timedOut, .unavailable])
+    func injectedTransportErrorsRemainDistinctFromRetirement(_ failure: ProviderError) async {
+        var policy = ProviderPolicy()
+        policy.maximumAttempts = 1
+        let fixture = AnimeFixtureTransport { _, _ in throw failure }
+        let provider = JikanProvider(transport: fixture, policy: policy, rateLimiter: ProviderRequestLimiter(minimumInterval: 0))
+        await #expect(throws: failure) { try await provider.testConnection(language: "en") }
+        #expect(await fixture.requests.count == 1)
+    }
+
     @Test func explicitAnimeSearchUsesNoCredentialsAndCaches() async throws {
         let transport = AnimeFixtureTransport { _, _ in animeResponse("{\"data\":[\(animeRecord)]}") }
         let provider = fixtureProvider(transport)

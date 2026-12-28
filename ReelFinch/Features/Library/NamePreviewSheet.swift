@@ -27,9 +27,16 @@ struct NamePreviewSheet: View {
             NamePreviewDetails(row: selectedRow, isLoading: model.isLoading, errorMessage: model.errorMessage)
             Divider()
             HStack(spacing: 16) {
-                Text("Confirm metadata, then choose Review Changes… to review and recheck files before applying changes.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                if model.usesScanOnlyEvidence {
+                    Label("This volume could not be verified. Preview uses the scan only and may miss conflicts.",
+                          systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(.orange)
+                } else {
+                    Text("Confirm metadata, then choose Review Changes… to review and recheck files before applying changes.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer(minLength: 12)
                 Button("Done") { dismiss() }
                     .keyboardShortcut(.defaultAction)

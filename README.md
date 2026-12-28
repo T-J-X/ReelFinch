@@ -44,7 +44,7 @@ If another video could own that subtitle, ReelFinch blocks the change. Follow th
 **Choose Match…** brings the file, search controls and candidate details together. Check the year, catalog ID and overview before choosing between two releases with the same title. For a tagged movie, fill a supported ID from the filename and check it before pressing **Search**. For TV, verify the series and its aired episode numbers, including season zero for specials.
 
 - **Show posters** is off by default. Enable it for TMDb or TheTVDB thumbnails in search results and alongside reviewed files in **Table** and **Dual Rail**. Inspect a larger preview and its catalog credit before choosing a match. If artwork is missing, the text stays readable.
-- **Choose Local Poster…** previews one image you select. Choose **Use Poster** to give it priority for that file. Removing the choice leaves the original image and media untouched.
+- **Choose Local Poster…** previews one image you select. Choose **Use Poster** to give it priority for that file. Removing the choice leaves the original image and media untouched. If a search returns no matches, **Current File** keeps your chosen artwork in view and **Edit Metadata…** opens the saved details offline.
 - **Use This Match** confirms metadata for one file. Choosing a poster never confirms a match. Images stay in memory and out of rename plans and history.
 
 [Artwork walkthrough](docs/QUICK_START.md#review-movie-and-tv-artwork) · [Image sources and cache limits](docs/CATALOG_ARTWORK.md)
@@ -62,7 +62,7 @@ If another video could own that subtitle, ReelFinch blocks the change. Follow th
 <details>
 <summary><strong>Catalog setup and privacy</strong></summary>
 
-Choose the service in **Settings → Providers**. TMDb and TheTVDB use your credentials in Keychain. For music, choose iTunes or supply a real contact for MusicBrainz. The Jikan adapter uses MyAnimeList numbering. Its public service has a [retirement notice](docs/PROVIDERS.md), so keep manual editing available.
+In **Settings → Providers**, choose TMDb or TheTVDB for video. Credentials stay in Keychain. For music, choose iTunes or supply a real contact for MusicBrainz. Public Jikan searches are [disabled](docs/PROVIDERS.md). You can still review saved MyAnimeList mappings and edit any title offline.
 
 Importing files starts no search. Explicit searches send the needed text or ID and request options to the selected service. Enabling posters allows requests to its image host. Media, subtitles and folder grants stay on your Mac. Switching catalogs is always your choice. Plex and Jellyfin profiles work without server access.
 
@@ -94,7 +94,7 @@ The script targets `.build/Xcode/Build/Products/Release/ReelFinch.app` with loca
 
 ### What has been checked
 
-**431 portable tests** passed in Debug and Release on Linux. They cover filename parsing, offline catalog responses, poster consent, subtitle ownership, rename planning and in-memory recovery. A 10,000-file fixture pairs 5,000 videos with 5,000 subtitles.
+**450 portable tests** passed in Debug and Release on Linux. They cover filename parsing, offline catalog responses, poster consent, subtitle ownership, rename planning and in-memory recovery. A 10,000-file fixture pairs 5,000 videos with 5,000 subtitles.
 
 <details>
 <summary><strong>Run the portable checks</strong></summary>

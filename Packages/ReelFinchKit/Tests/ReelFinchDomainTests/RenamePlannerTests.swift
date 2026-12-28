@@ -214,8 +214,8 @@ struct RenamePlannerTests {
         #expect(conflicts.allSatisfy { $0.message.contains("Film.aa.srt") })
     }
 
-    @Test(arguments: ["IDX", "SUB"])
-    func lateCaseVariantCannotSplitAReviewedVobSubPair(ext: String) throws {
+    @Test(arguments: ["Old", "Film"], ["IDX", "SUB"])
+    func lateCaseVariantCannotSplitAReviewedVobSubPair(stem: String, ext: String) throws {
         let video = fixtures.file("Old.mkv")
         let files = [video, fixtures.file("Old.en.sub", kind: .sidecar, inode: 101),
                      fixtures.file("Old.en.idx", kind: .sidecar, inode: 102)]
@@ -224,12 +224,38 @@ struct RenamePlannerTests {
         try #require(plan.canApply && plan.changedEntries.count == 3)
         let root = RenameDestination(rootID: video.rootID, parentComponents: [], parentIdentity: video.parentIdentity)
         let originals = files.map { DestinationOccupant(destination: root, leafName: $0.leafName) }
-        let name = "Film.en." + ext
+        let name = stem + ".en." + ext
         for isDirectory in [true, false] {
             let late = DestinationOccupant(destination: root, leafName: name, isDirectory: isDirectory)
             let issues = RenamePlanner.liveCompanionIssues(for: plan, destinationOccupants: originals + [late])
             #expect(issues.map(\.code) == (isDirectory ? [] : ["companionPair"]))
             if !isDirectory { #expect(issues.first?.fileID == video.id) }
+        }
+    }
+
+    @Test("A late VobSub half during a swap directs review to the incoming movie in either entry order")
+    func swappedVobSubConflictUsesIncomingOwner() throws {
+        let first = fixtures.file("First.mkv")
+        let second = fixtures.file("Second.mkv", inode: 101)
+        let files = [first, second,
+                     fixtures.file("First.en.idx", kind: .sidecar, inode: 102),
+                     fixtures.file("First.en.sub", kind: .sidecar, inode: 103),
+                     fixtures.file("Second.en.idx", kind: .sidecar, inode: 104),
+                     fixtures.file("Second.en.sub", kind: .sidecar, inode: 105)]
+        let plan = fixtures.plan(files: files, selections: [
+            first.id: .init(kind: .movie, title: "Second"), second.id: .init(kind: .movie, title: "First")
+        ], policy: NamingPolicy(movieTemplate: .init(source: "{title}")))
+        try #require(plan.canApply && plan.changedEntries.count == 6)
+        let parent = RenameDestination(rootID: first.rootID, parentComponents: [], parentIdentity: first.parentIdentity)
+        let inventory = files.map { DestinationOccupant(destination: parent, leafName: $0.leafName) }
+        for entries in [plan.entries, Array(plan.entries.reversed())] {
+            let proposed = RenamePlan(rootID: first.rootID, generation: plan.generation, entries: entries)
+            for (leaf, incoming) in [("First.en.IDX", second), ("Second.en.SUB", first)] {
+                let extra = DestinationOccupant(destination: parent, leafName: leaf)
+                let issues = RenamePlanner.liveCompanionIssues(for: proposed, destinationOccupants: inventory + [extra, extra])
+                #expect(issues.map(\.code) == ["companionPair"])
+                #expect(issues.first?.fileID == incoming.id)
+            }
         }
     }
 

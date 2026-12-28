@@ -1,6 +1,18 @@
 # ReelFinch implementation status
 
-> **27 December 2026.** The [cloud handoff](CLOUD_HANDOFF.md) identifies the signed review head, portable checks and outstanding [Mac acceptance](CLOUD_HANDOFF.md#required-mac-acceptance). The recovered project declares 0.1.14 (15). No Mac binary or installer has been qualified for this source.
+> **28 December 2026.** The [cloud handoff](CLOUD_HANDOFF.md) identifies the signed parent and [Mac acceptance](CLOUD_HANDOFF.md#required-mac-acceptance). Source version 0.1.14 (15) has no qualified Mac build or installer for this candidate.
+
+## Workspace, provider readiness and companion checks
+
+The product tree before documentation is `2ae9cd9284efb0616aab831555eeb7037a727f08` on signed `main` at `c91ebe6bdcd1261d8d024bacff0511e12d025fca`. The private handoff records the complete tree and patch hash. Earlier gate records below apply to their own revisions.
+
+On Debian 13 x86_64 with Swift 6.4.4, `swift test --package-path Packages/ReelFinchKit`, `./scripts/check_portable.sh debug` and `./scripts/check_portable.sh release` each passed **450 tests** (275 Domain, 118 Providers, 57 portable FileSystem). Both scripts treat warnings as errors. They checked 1,116 English strings and 28 image references in 12 asset catalogs and parsed 141 Swift files. The Release fixture planned 5,000 movies with 5,000 subtitles, including the digest, in 1.49 seconds on this host. This measures in-memory planning.
+
+A separate `swiftc -frontend -parse -target arm64-apple-macosx15.7 -swift-version 6` pass covered the same 141 files. From `scripts/`, `python3 -B -m unittest -v test_verify_installer.py` passed three receipt tests. `./scripts/build.sh -configuration Release -jobs 1` exited 127 because `xcodebuild` is unavailable. The Mac gates include SDK type checking, real window and sheet behavior, localization extraction, Keychain, image decoding, security-scoped access and APFS. Live catalog tests require separate authorization.
+
+In a paired Linux Release comparison of 5,000 synthetic rows, the median cost per warm workspace panel read with no selection fell from 106.47 ms to 1.72 ms. Each sample read the applicable model state five times and checked its results. The scripts used three samples per tree after warmup. SwiftUI drawing and actual disk access were outside this measurement.
+
+Offline Swift probes exercised extracted app methods with synthetic substitutes at platform boundaries. They passed 91 credential checks, 52 startup and inclusion checks, 71 candidate-to-manual checks, 9,216 subtitle ownership comparisons and 144 VobSub exchanges. A late extra half in a swap now points to the incoming movie in either plan order. The private handoff contains the scripts and logs.
 
 ## Safe stopping points and catalog corrections · 27 December 2026
 

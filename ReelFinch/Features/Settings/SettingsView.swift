@@ -181,7 +181,7 @@ private struct CatalogPreferencesSettings: View {
             Picker("Movies & TV provider", selection: $model.providerID) {
                 Text("TMDb").tag(ProviderID.tmdb)
                 Text("TheTVDB").tag(ProviderID.tvdb)
-                Text(ProviderID.jikan.displayName).tag(ProviderID.jikan)
+                Text("Jikan (MyAnimeList) — Retired").tag(ProviderID.jikan).disabled(true)
             }
             Picker("Music provider", selection: $model.musicProviderID) {
                 Text("iTunes Search").tag(ProviderID.iTunes)
@@ -190,7 +190,7 @@ private struct CatalogPreferencesSettings: View {
             .accessibilityIdentifier("musicProvider")
             TextField("Catalog language", text: $model.language, prompt: Text("en-US"))
                 .accessibilityIdentifier("catalogLanguage")
-            if let warning = model.languageMessage(for: model.providerID) {
+            if model.providerID != .jikan, let warning = model.languageMessage(for: model.providerID) {
                 Label(warning, systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -198,7 +198,7 @@ private struct CatalogPreferencesSettings: View {
             }
             Toggle("Show movie and TV posters", isOn: $model.showCatalogPosters)
                 .accessibilityIdentifier("showCatalogPosters")
-            Text("After you search, ReelFinch can load artwork from the selected catalog’s image service. It sends no media, file paths or API keys to that service. Posters stay in memory for this session.")
+            Text("After a TMDb or TheTVDB search, ReelFinch can load posters from that catalog’s image service. It sends no media, file paths or API keys to that service. Posters stay in memory for this session. Choose Local Poster works offline.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             LabeledContent("Episode numbering") {
@@ -241,13 +241,14 @@ private struct TMDbProviderSettings: View {
                 .scaledToFit()
                 .frame(width: 108, height: 25, alignment: .leading)
                 .accessibilityLabel("TMDb")
-            CredentialStatusView(isConfigured: model.hasTMDbCredential)
+            CredentialStatusView(status: model.tmdbCredential, model: model)
                 .accessibilityIdentifier("tmdbCredentialStatus")
             SecureField("API Read Access Token", text: $tmdbToken)
                 .accessibilityIdentifier("tmdbToken")
             HStack {
                 Button(model.hasTMDbCredential ? "Replace Token" : "Save Token", action: saveTMDb)
-                    .disabled(tmdbToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isSavingCredentials)
+                    .disabled(tmdbToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                              model.isSavingCredentials || !model.tmdbCredential.allowsSaving)
                     .accessibilityIdentifier("saveTMDbToken")
                 Button("Remove Credential", role: .destructive, action: model.removeTMDbCredential)
                     .disabled(!model.hasTMDbCredential || model.isSavingCredentials)
@@ -273,7 +274,7 @@ private struct TVDBProviderSettings: View {
 
     var body: some View {
         Section("TheTVDB") {
-            CredentialStatusView(isConfigured: model.hasTVDBCredential)
+            CredentialStatusView(status: model.tvdbCredential, model: model)
                 .accessibilityIdentifier("tvdbCredentialStatus")
             SecureField("API Key", text: $tvdbKey)
                 .accessibilityIdentifier("tvdbKey")
@@ -281,7 +282,8 @@ private struct TVDBProviderSettings: View {
                 .accessibilityIdentifier("tvdbPIN")
             HStack {
                 Button(model.hasTVDBCredential ? "Replace Credentials" : "Save Credentials", action: saveTVDB)
-                    .disabled(tvdbKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isSavingCredentials)
+                    .disabled(tvdbKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                              model.isSavingCredentials || !model.tvdbCredential.allowsSaving)
                     .accessibilityIdentifier("saveTVDBCredentials")
                 Button("Remove Credential", role: .destructive, action: model.removeTVDBCredential)
                     .disabled(!model.hasTVDBCredential || model.isSavingCredentials)
@@ -332,15 +334,6 @@ private struct PublicAnimeProviderSettings: View {
         Section("Anime Catalog") {
             Label(ProviderID.jikan.displayName, systemImage: "tv")
                 .font(.callout)
-            Text("No account, API key, or contact address is required. Select this provider in the Catalogs section when you want to search anime movies or series.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text("MyAnimeList often lists seasons, parts, and specials as separate entries. Choose the exact entry, verify its episode numbers, and review the target season and episode mapping before naming.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Text("Jikan is an unofficial, read-only MyAnimeList API. MyAnimeList entry numbering is not automatically interchangeable with TMDb, TheTVDB, Plex, or Jellyfin numbering.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
             if let notice = model.providerServiceNotice(for: .jikan) {
                 Label {
                     Text(notice)
@@ -352,14 +345,10 @@ private struct PublicAnimeProviderSettings: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("jikanServiceNotice")
             }
-            Button("Test Jikan Connection") { model.testConnection(.jikan) }
-                .disabled(model.isTestingConnection || model.isSavingCredentials)
-                .accessibilityIdentifier("testJikanConnection")
-            HStack {
-                Link("Jikan API", destination: URL(string: "https://jikan.moe")!)
-                Link("API Documentation", destination: URL(string: "https://docs.api.jikan.moe")!)
-                Link("MyAnimeList", destination: URL(string: "https://myanimelist.net")!)
-            }
+            Text("MyAnimeList can list seasons, parts and specials as separate entries. Verify each saved mapping before naming episodes for Plex or Jellyfin.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Link("MyAnimeList", destination: URL(string: "https://myanimelist.net")!)
         }
     }
 }
@@ -400,13 +389,34 @@ private struct PublicMusicProviderSettings: View {
     }
 }
 
+@MainActor
 private struct CredentialStatusView: View {
-    let isConfigured: Bool
+    let status: CredentialPresence
+    let model: SettingsModel
 
     var body: some View {
-        Label(isConfigured ? "Credential saved in Keychain" : "Set up this provider to search its catalog", systemImage: isConfigured ? "key.fill" : "key")
-            .font(.callout)
-            .foregroundStyle(.secondary)
+        if status == .pending {
+            Label("Checking Keychain…", systemImage: "key")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        } else if status == .unavailable {
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Couldn’t check this credential. Unlock your login keychain and try again.",
+                      systemImage: "lock.trianglebadge.exclamationmark")
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Retry Keychain") {
+                    Task { await model.loadCredentialPresence(retrying: true) }
+                }
+                .disabled(model.isCheckingCredentials || model.isSavingCredentials)
+                .accessibilityIdentifier("retryKeychain")
+            }
+        } else {
+            Label(status == .saved ? "Credential saved in Keychain" : "Set up this provider to search its catalog",
+                  systemImage: status == .saved ? "key.fill" : "key")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        }
     }
 }
 

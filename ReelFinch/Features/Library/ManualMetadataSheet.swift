@@ -12,7 +12,8 @@ struct ManualMetadataSheet: View {
     @State private var validationMessage: String?
     @State private var savedMessage: String?
     @State private var editingSource: LibraryRow?
-    @State private var queueIDs: [UUID] = []
+    @State private var queue: [FileSnapshot] = []
+    @State private var queueIndex = 0
     @State private var hasLoaded = false
 
     init(row: LibraryRow, model: LibraryModel, reviewRows: [LibraryRow] = []) {
@@ -25,15 +26,15 @@ struct ManualMetadataSheet: View {
         let source = editingSource ?? row
         VStack(alignment: .leading, spacing: 0) {
             ManualMetadataHeader(currentName: source.currentName, currentPath: model.currentPath(for: source),
-                position: queuePosition, count: queueIDs.count)
+                position: queueIndex + 1, count: queue.count)
             Divider()
             ManualMetadataForm(draft: $draft, isMusic: source.isMusic)
                 .id(source.id)
                 .disabled(model.isBusy)
             Divider()
             ManualMetadataFooter(validationMessage: validationMessage, savedMessage: savedMessage,
-                showsNavigation: queueIDs.count > 1, canSave: canSave,
-                hasPrevious: neighborID(offset: -1) != nil, hasNext: neighborID(offset: 1) != nil,
+                showsNavigation: queue.count > 1, canSave: canSave,
+                hasPrevious: queueIndex > 0, hasNext: queueIndex + 1 < queue.count,
                 cancel: { dismiss() }, save: save,
                 previous: { saveAndNavigate(offset: -1) }, next: { saveAndNavigate(offset: 1) })
         }
@@ -49,15 +50,16 @@ struct ManualMetadataSheet: View {
         hasLoaded && !model.isBusy && !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var queuePosition: Int {
-        queueIDs.firstIndex(of: (editingSource ?? row).id).map { $0 + 1 } ?? 1
-    }
-
     private func load() {
         guard !hasLoaded else { return }
         var seen: Set<UUID> = []
-        queueIDs = reviewRows.map(\.id).filter { seen.insert($0).inserted }
-        if !queueIDs.contains(row.id) { queueIDs = [row.id] }
+        let snapshots = reviewRows.compactMap { seen.insert($0.id).inserted ? $0.snapshot : nil }
+        if let index = snapshots.firstIndex(where: { $0.id == row.id }) {
+            queue = snapshots
+            queueIndex = index
+        } else {
+            queue = [row.snapshot]
+        }
         loadDraft(from: row)
         hasLoaded = true
     }
@@ -71,29 +73,25 @@ struct ManualMetadataSheet: View {
         savedMessage = nil
     }
 
-    private func neighborID(offset: Int) -> UUID? {
-        guard let index = queueIDs.firstIndex(of: (editingSource ?? row).id) else { return nil }
-        let nextIndex = index + offset
-        return queueIDs.indices.contains(nextIndex) ? queueIDs[nextIndex] : nil
-    }
-
     private func save() {
         validationMessage = model.confirmManual(editingSource ?? row, draft: draft)
         if validationMessage == nil { dismiss() }
     }
 
     private func saveAndNavigate(offset: Int) {
-        guard let nextID = neighborID(offset: offset) else { return }
+        let nextIndex = queueIndex + offset
+        guard queue.indices.contains(nextIndex) else { return }
         let source = editingSource ?? row
         validationMessage = model.confirmManual(source, draft: draft)
         guard validationMessage == nil else { return }
         // Revisited rows must use the newly saved model metadata, never the initial queue snapshot.
-        guard let next = model.editingRow(for: nextID) else {
-            if let current = model.editingRow(for: source.id) { loadDraft(from: current) }
-            savedMessage = String(localized: "This file was saved. The next file is no longer available; close and reopen Edit Metadata to refresh the queue.")
+        guard let next = model.manualEditingRow(for: queue[nextIndex]) else {
+            if let current = model.manualEditingRow(for: source.snapshot) { loadDraft(from: current) }
+            savedMessage = String(localized: "This file was saved. The other file changed or is no longer available. Reopen Edit Metadata to refresh the queue.")
             return
         }
         withAnimation(.snappy(duration: 0.25)) {
+            queueIndex = nextIndex
             loadDraft(from: next)
         }
     }

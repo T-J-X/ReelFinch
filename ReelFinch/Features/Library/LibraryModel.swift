@@ -9,9 +9,11 @@ import ReelFinchProviders
 final class LibraryModel {
     let settings: SettingsModel
     let artwork = WorkspaceArtwork()
-    private(set) var rows: [LibraryRow] = []
-    private(set) var visibleRows: [LibraryRow] = []
-    var selection: Set<UUID> = []
+    private var workspace = WorkspaceRows() { didSet { invalidateTargets() } }
+    private var visible = WorkspaceRows()
+    var rows: [LibraryRow] { workspace.values }
+    var visibleRows: [LibraryRow] { visible.values }
+    var selection: Set<UUID> = [] { didSet { selectedTargets = nil } }
     var filter: LibraryFilter = .all { didSet { updateVisibleRows() } }
     var mediaFilter: LibraryMediaFilter = .all { didSet { updateVisibleRows() } }
     var inclusionFilter: LibraryInclusionFilter = .all { didSet { updateVisibleRows() } }
@@ -70,13 +72,16 @@ final class LibraryModel {
     @ObservationIgnored private var files: [FileSnapshot] = [] {
         didSet { fileGeneration = UUID() }
     }
-    private var fileGeneration = UUID()
-    @ObservationIgnored private var indexedFileGeneration: UUID?
-    @ObservationIgnored private var indexedFiles: [UUID: FileSnapshot] = [:]
-    @ObservationIgnored private var metadata: [UUID: MetadataSelection] = [:]
+    private var fileGeneration = UUID() { didSet { invalidateTargets() } }
+    @ObservationIgnored private var indexedFileGeneration: UUID? { didSet { invalidateTargets() } }
+    @ObservationIgnored private var indexedFiles: [UUID: FileSnapshot] = [:] { didSet { invalidateTargets() } }
+    @ObservationIgnored private var metadata: [UUID: MetadataSelection] = [:] { didSet { invalidateTargets() } }
     @ObservationIgnored private var originalProviderMetadata: [UUID: MetadataSelection] = [:]
     @ObservationIgnored private var metadataRevisions: [UUID: UUID] = [:]
-    private var includedIDs: Set<UUID> = []
+    private var includedIDs: Set<UUID> = [] { didSet { includedTargets = nil } }
+    @ObservationIgnored private var selectedTargets: WorkspaceTargets?
+    @ObservationIgnored private var includedTargets: WorkspaceTargets?
+    private var targetRevision: UInt64 = 0
     private struct CandidateFailure {
         let request: CatalogSearchRequest?
         let message: String
@@ -160,7 +165,22 @@ final class LibraryModel {
     }
 
     var folderName: String { folderURL?.lastPathComponent ?? "No Folder Selected" }
-    var selectedRow: LibraryRow? { selection.count == 1 ? rows.first { selection.contains($0.id) } : nil }
+    var selectedRow: LibraryRow? {
+        guard selection.count == 1, let id = selection.first else { return nil }
+        return workspace[id]
+    }
+    var selectedVisibleIndex: Int? { visible.index(of: selection) }
+    func visibleRow(for id: UUID) -> LibraryRow? { visible[id] }
+
+    /// Resolve the neighbor at click time. A filter, sort or keyboard
+    /// selection can change while a navigation button is still on screen.
+    func selectAdjacentFile(forward: Bool) -> UUID? {
+        guard canStartWorkspaceAction, let target = visible.adjacent(to: selection, forward: forward),
+              let current = workspace[target.id], isCurrentSnapshot(current.snapshot),
+              isCurrentSnapshot(target.snapshot) else { return nil }
+        selection = [current.id]
+        return current.id
+    }
     var includedCount: Int { includedIDs.count }
     var hiddenIncludedCount: Int { max(0, includedCount - visibleIncludedCount) }
     var readyCount: Int { counts[.ready, default: 0] }
@@ -233,29 +253,73 @@ final class LibraryModel {
         return review.canApply
     }
     private var catalogSearchTargets: [LibraryRow] {
-        let ids = selection.isEmpty ? includedIDs : selection
-        return rows.filter {
-            ids.contains($0.id) && $0.snapshot.kind != .sidecar && $0.statusKind != .skipped &&
-                isCurrentSnapshot($0.snapshot) && metadata[$0.id] == $0.metadata
-        }
+        let rows = rows
+        return activeTargets.catalog.map { rows[$0] }
     }
+
+    private func invalidateTargets() {
+        // A catalog confirmation can arrive between a scan and publication
+        // of its new rows. Coalesce bulk metadata edits until the next read.
+        guard selectedTargets != nil || includedTargets != nil else { return }
+        selectedTargets = nil
+        includedTargets = nil
+        targetRevision &+= 1
+    }
+
+    private func targets(forSelection selected: Bool) -> WorkspaceTargets {
+        // Keep SwiftUI subscribed to both the IDs and the snapshot revision
+        // on every read, including hits on the unobserved cache.
+        let ids = selected ? selection : includedIDs
+        _ = targetRevision
+        if let targets = selected ? selectedTargets : includedTargets { return targets }
+        let targets = WorkspaceTargets(workspace, ids: ids, kind: Self.batchKind) { row in
+            isCurrentSnapshot(row.snapshot) && metadata[row.id] == row.metadata
+        }
+        if selected { selectedTargets = targets } else { includedTargets = targets }
+        return targets
+    }
+
+    private var activeTargets: WorkspaceTargets { targets(forSelection: !selection.isEmpty) }
+    var candidateReviewCount: Int { activeTargets.catalog.count }
     var candidateReviewRows: [LibraryRow] { catalogSearchTargets }
     var metadataEditorRows: [LibraryRow] {
         // A single selection opens the editor at that file while keeping included files
         // available for individual review. Selection never changes rename inclusion.
-        let ids = selection.count > 1 ? selection : includedIDs.union(selection)
-        let eligibleRows = rows.filter {
-            ids.contains($0.id) && $0.snapshot.kind != .sidecar && $0.statusKind != .skipped &&
-                isCurrentSnapshot($0.snapshot) && metadata[$0.id] == $0.metadata
+        guard selection.count == 1 else { return catalogSearchTargets }
+        guard let selected = activeTargets.catalog.first else { return [] }
+        let rows = rows
+        var indices = targets(forSelection: false).catalog
+        if !includedIDs.contains(rows[selected].id) {
+            indices.insert(selected, at: indices.firstIndex(where: { $0 > selected }) ?? indices.endIndex)
         }
-        if selection.count == 1, !eligibleRows.contains(where: { selection.contains($0.id) }) { return [] }
-        return eligibleRows
+        return indices.map { rows[$0] }
     }
 
     func editingRow(for id: UUID) -> LibraryRow? {
-        guard !isBusy, let row = rows.first(where: { $0.id == id }), row.statusKind != .skipped,
+        guard !isBusy, let row = workspace[id], row.statusKind != .skipped,
               row.snapshot.kind != .sidecar, isCurrentSnapshot(row.snapshot), metadata[id] == row.metadata else { return nil }
         return row
+    }
+
+    func editingRow(for snapshot: FileSnapshot) -> LibraryRow? {
+        guard isCurrentSnapshot(snapshot) else { return nil }
+        return editingRow(for: snapshot.id)
+    }
+
+    /// Matching may be busy while the inspector still shows its source.
+    func currentRow(for snapshot: FileSnapshot) -> LibraryRow? {
+        guard isCurrentSnapshot(snapshot), let row = workspace[snapshot.id],
+              isCurrentSnapshot(row.snapshot) else { return nil }
+        return row
+    }
+
+    /// A row from a table or rail can outlive the scan that produced it.
+    /// Validate the displayed spelling as well as the current source.
+    func editorSource(for presented: LibraryRow) -> LibraryRow? {
+        guard canStartWorkspaceAction, presented.statusKind != .skipped,
+              let current = editingRow(for: presented.snapshot),
+              current.metadata == presented.metadata else { return nil }
+        return current
     }
 
     private func isCurrentSnapshot(_ snapshot: FileSnapshot) -> Bool {
@@ -267,17 +331,20 @@ final class LibraryModel {
     }
 
     var catalogSetupMessages: [String] {
-        let providers = Set(catalogSearchTargets.map { settings.effectiveProvider(for: $0.isMusic ? .music : .movie) })
+        let targets = activeTargets
+        var providers = Set<ProviderID>()
+        if targets.includesMusic { providers.insert(settings.effectiveProvider(for: .music)) }
+        if targets.includesVideo { providers.insert(settings.effectiveProvider(for: .movie)) }
         return providers.sorted { $0.rawValue < $1.rawValue }.compactMap { settings.providerSetupMessage(for: $0) }
     }
     var canMatch: Bool {
         !isBrowsingCatalogs && canSearchCatalogs
     }
     var canSearchCatalogs: Bool {
-        canInteractWithCatalogs && !settings.isSavingCredentials && !catalogSearchTargets.isEmpty && catalogSetupMessages.isEmpty
+        canInteractWithCatalogs && !settings.isSavingCredentials && candidateReviewCount > 0 && catalogSetupMessages.isEmpty
     }
     var catalogSearchGuidance: String {
-        let count = catalogSearchTargets.count
+        let count = candidateReviewCount
         guard count > 0 else {
             if rows.isEmpty { return String(localized: "Load media files to search a catalog, or enter metadata manually.") }
             if !selection.isEmpty { return String(localized: "Select a supported movie, TV or music file. Skipped files cannot be searched.") }
@@ -293,18 +360,15 @@ final class LibraryModel {
         return isCurrentSnapshot(row.snapshot) && metadata[row.id] == row.metadata
     }
     var batchEditGuidance: String? {
-        let ids = selection.isEmpty ? includedIDs : selection
-        let targets = rows.filter { ids.contains($0.id) && $0.snapshot.kind != .sidecar }
-        guard targets.count >= 2 else { return String(localized: "Select two or more files of the same media type to batch edit metadata.") }
-        let kinds = Set(targets.map(Self.batchKind))
-        guard kinds.count == 1 else { return String(localized: "Batch editing needs one media type. Select only movies, only TV episodes, or only music files.") }
-        guard let kind = kinds.first, [.movie, .episode, .music].contains(kind) else {
-            return String(localized: "Enter each file’s media type in Edit Metadata before editing this group together.")
+        switch activeTargets.batchIssue {
+        case .tooFew: String(localized: "Select two or more files of the same media type to batch edit metadata.")
+        case .mixed: String(localized: "Batch editing needs one media type. Select only movies, only TV episodes, or only music files.")
+        case .unknown: String(localized: "Enter each file’s media type in Edit Metadata before editing this group together.")
+        case .updating: String(localized: "The selected metadata is updating. Wait for the file list, then try batch editing again.")
+        case nil: nil
         }
-        guard batchTargets != nil else { return String(localized: "The selected metadata is updating. Wait for the file list, then try batch editing again.") }
-        return nil
     }
-    var canBatchEdit: Bool { canStartWorkspaceAction && batchTargets != nil }
+    var canBatchEdit: Bool { canStartWorkspaceAction && activeTargets.batchIssue == nil }
     var canChooseDestination: Bool { canStartWorkspaceAction && scanComplete && folderURL != nil && !includedIDs.isEmpty }
     var destinationSummary: String { destinationConfiguration?.summary ?? String(localized: "Keep Current Folders") }
     var destinationIsInPlace: Bool { destinationConfiguration == nil }
@@ -355,7 +419,7 @@ final class LibraryModel {
 
     func canInspectReviewIssue(_ issue: ReviewIssueRow) -> Bool {
         guard !isBusy, previewPlan != nil, !previewIsUndo, !previewIsRecovery, let id = issue.workspaceID else { return false }
-        return rows.contains { $0.id == id }
+        return workspace[id] != nil
     }
 
     func inspectReviewIssue(_ issue: ReviewIssueRow) {
@@ -371,8 +435,18 @@ final class LibraryModel {
         started = true
         do {
             try await access.load()
+        } catch {
+            errorMessage = error.localizedDescription
+            // A broken folder grant must not leave provider settings pending.
+            await settings.loadCredentialPresence()
+            return
+        }
+        do {
             await loadHistory()
             await settings.loadCredentialPresence()
+            // A Finder drop or explicit import may have started (or finished)
+            // while restoring grants, history or Keychain readiness.
+            guard !Task.isCancelled, rootID == nil, canStartWorkspaceAction else { return }
             if launchArguments.contains("--ui-testing"), launchArguments.contains("--ui-fixture") {
                 try await createFixture()
             } else if let grant = access.grants.last(where: { $0.role != .destination }) {
@@ -525,37 +599,43 @@ final class LibraryModel {
         }
     }
 
-    func setIncluded(_ id: UUID, _ included: Bool) {
-        setIncluded([id], included)
-    }
+    func isIncluded(_ id: UUID) -> Bool { includedIDs.contains(id) }
 
-    func setIncluded(_ ids: Set<UUID>, _ included: Bool) {
-        guard canStartWorkspaceAction else { return }
-        let eligibleIDs = Set(files.lazy.filter { $0.kind != .sidecar }.map(\.id))
-        let targets = ids.intersection(eligibleIDs)
+    func setIncluded(_ included: Bool, for presented: [LibraryRow], requiringSelection: Bool = false) {
+        guard canStartWorkspaceAction, !presented.isEmpty else { return }
+        if requiringSelection, Set(presented.map(\.id)) != selection { return }
+        // A row ID survives an in-place edit or a rename. Refuse the entire
+        // action when any primary changed while the controls were on screen.
+        var sources: [FileSnapshot] = []
+        for row in presented where row.snapshot.kind != .sidecar {
+            guard row.statusKind != .skipped, row.snapshot.identity.linkCount == 1,
+                  let current = currentRow(for: row.snapshot), current.statusKind != .skipped,
+                  row.metadata == current.metadata, metadata[row.id] == current.metadata else { return }
+            sources.append(current.snapshot)
+        }
+        let targets = Set(sources.map(\.id))
         guard !targets.isEmpty else { return }
         let updated = included ? includedIDs.union(targets) : includedIDs.subtracting(targets)
         guard updated != includedIDs else { return }
-        pendingImport?.setIncluded(included, for: files.filter { targets.contains($0.id) })
+        pendingImport?.setIncluded(included, for: sources)
         membership.setIncluded(included, for: targets)
         includedIDs = updated
         refreshReviewInputs()
     }
 
     func includeSelection(_ included: Bool) {
-        setIncluded(selection, included)
+        let selected = selection.compactMap { workspace[$0] }
+        setIncluded(included, for: selected, requiringSelection: true)
     }
 
     private var batchTargets: [LibraryRow]? {
-        let ids = selection.isEmpty ? includedIDs : selection
-        let targets = rows.filter { ids.contains($0.id) && $0.snapshot.kind != .sidecar }
-        guard targets.count >= 2, targets.allSatisfy({ isCurrentSnapshot($0.snapshot) && metadata[$0.id] == $0.metadata }),
-              let kind = targets.first.map(Self.batchKind), [.movie, .episode, .music].contains(kind),
-              targets.allSatisfy({ Self.batchKind($0) == kind }) else { return nil }
-        return targets
+        let targets = activeTargets
+        guard targets.batchIssue == nil else { return nil }
+        let rows = rows
+        return targets.batch.map { rows[$0] }
     }
 
-    private static func batchKind(_ row: LibraryRow) -> MediaKind {
+    private nonisolated static func batchKind(_ row: LibraryRow) -> MediaKind {
         if row.isMusic { return .music }
         let kind = row.metadata?.kind ?? row.parsed.kind
         return kind == .series ? .episode : kind
@@ -608,8 +688,7 @@ final class LibraryModel {
     /// Returns an inline validation message without changing the sheet or metadata on failure.
     func confirmManual(_ source: LibraryRow, draft: ManualMetadataDraft) -> String? {
         guard !isBusy else { return "Wait for the current operation to finish, then save your metadata." }
-        guard let current = rows.first(where: { $0.id == source.id }),
-              current.snapshot == source.snapshot, isCurrentSnapshot(source.snapshot),
+        guard let current = currentRow(for: source.snapshot), current.statusKind != .skipped,
               metadata[source.id] == source.metadata else {
             return "This file or its metadata changed while editing. Cancel and reopen Edit Metadata."
         }
@@ -629,11 +708,30 @@ final class LibraryModel {
         } catch { return error.localizedDescription }
     }
 
+    /// A rapid Save & Previous can return before the presentation worker
+    /// publishes the last save. Only the editor needs this interim source.
+    func manualEditingRow(for snapshot: FileSnapshot) -> LibraryRow? {
+        guard !isBusy, snapshot.kind != .sidecar, let row = currentRow(for: snapshot),
+              row.statusKind != .skipped else { return nil }
+        let saved = metadata[row.id]
+        guard saved != row.metadata else { return row }
+        return LibraryRow(snapshot: snapshot, parsed: row.parsed, metadata: saved, proposedName: nil,
+            organizedParent: nil, included: isIncluded(row.id), status: String(localized: "Needs Review"), statusKind: .needsReview,
+            sidecarNames: row.sidecarNames, providerURL: providerURLs[row.id])
+    }
+
     /// A completed search may have no matches. Local validation failures
     /// can even have no request. Both still need a way back to the editor.
-    func firstCatalogOutcome(in targets: [LibraryRow]) -> LibraryRow? {
+    var firstReviewableMatch: LibraryRow? {
+        let rows = rows
+        return firstCatalogOutcome(in: activeTargets.catalog.lazy.map { rows[$0] })
+    }
+
+    func firstCatalogOutcome(in targets: some Collection<LibraryRow>) -> LibraryRow? {
         guard targets.count > 1 else { return nil }
-        return targets.first { candidates[$0.id] != nil || candidateSearchErrors[$0.id] != nil }
+        let matches = candidates, errors = candidateSearchErrors
+        guard !matches.isEmpty || !errors.isEmpty else { return nil }
+        return targets.first { matches[$0.id] != nil || errors[$0.id] != nil }
     }
 
     func lastCandidateRequest(for id: UUID) -> CatalogSearchRequest? {
@@ -660,30 +758,33 @@ final class LibraryModel {
         candidateSearchErrors[id] = nil
     }
 
-    func resetToProvider(_ rowID: UUID) {
-        guard canStartWorkspaceAction, let original = originalProviderMetadata[rowID] else { return }
-        if original.anime != nil { prepareAnimeMapping(rowID); return }
-        metadata[rowID] = original
-        metadataRevisions[rowID] = UUID()
-        clearResults(for: rowID)
+    func resetToProvider(_ presented: LibraryRow) {
+        guard selectedRow?.id == presented.id, let row = editorSource(for: presented),
+              row.canResetToProvider, let original = originalProviderMetadata[row.id],
+              original.provenance == row.metadata?.provenance else { return }
+        if original.anime != nil { prepareAnimeMapping(row); return }
+        metadata[row.id] = original
+        metadataRevisions[row.id] = UUID()
+        clearResults(for: row.id)
         refreshReviewInputs()
     }
 
     func matchSelection() {
         guard canMatch else { return }
-        let targets = Set(catalogSearchTargets.map(\.id))
+        let rows = rows
+        let targets = Set(activeTargets.catalog.map { rows[$0].id })
         _ = searchRows(targets, request: nil)
     }
 
     func searchCandidates(for snapshot: FileSnapshot, request: CatalogSearchRequest) -> Bool {
-        guard let row = editingRow(for: snapshot.id), row.snapshot == snapshot,
+        guard let row = editingRow(for: snapshot),
               requestMatchesSettings(request, row: row) else { return false }
         return searchRows([row.id], request: request)
     }
 
     private func requestMatchesSettings(_ request: CatalogSearchRequest, row: LibraryRow) -> Bool {
         let catalog = row.isMusic ? settings.musicProviderID : settings.providerID
-        return request.provider == catalog && request.language == settings.language &&
+        return catalog != .jikan && request.provider == catalog && request.language == settings.language &&
             (request.kind == .music) == row.isMusic && !settings.isSavingCredentials
     }
 
@@ -765,11 +866,13 @@ final class LibraryModel {
         requestedManualEditRowID = nil
     }
 
-    func prepareAnimeMapping(_ rowID: UUID) {
-        guard canStartWorkspaceAction, let row = rows.first(where: { $0.id == rowID }),
-              let original = originalProviderMetadata[rowID] ?? metadata[rowID], original.anime != nil else { return }
+    func prepareAnimeMapping(_ presented: LibraryRow) {
+        guard selectedRow?.id == presented.id, let row = editorSource(for: presented),
+              let target = row.metadata, target.anime != nil,
+              let original = originalProviderMetadata[row.id] ?? row.metadata, original.anime != nil,
+              original.provenance == target.provenance else { return }
         invalidatePreview()
-        installAnimeMapping(original, source: row, currentTarget: metadata[rowID])
+        installAnimeMapping(original, source: row, currentTarget: target)
     }
 
     private func installAnimeMapping(_ resolved: MetadataSelection, source: LibraryRow, currentTarget: MetadataSelection? = nil) {
@@ -793,7 +896,7 @@ final class LibraryModel {
         }
         guard generation == animeMappingGeneration, metadataRevisions[source.id] == animeMappingRevision,
               isCurrentSnapshot(source.snapshot), metadata[source.id] == source.metadata else {
-            return String(localized: "The file, metadata or settings changed. Cancel and choose the anime match again.")
+            return String(localized: "The file, metadata or settings changed. Close this window and reopen the saved mapping or edit metadata manually.")
         }
         do {
             let mapped = try editor.validatedSelection()
@@ -802,7 +905,7 @@ final class LibraryModel {
                   mapped.catalogURL == original.catalogURL, mapped.language == original.language,
                   mapped.anime?.sourceEpisodeNumbers == original.anime?.sourceEpisodeNumbers,
                   mapped.anime?.episodeFacts == original.anime?.episodeFacts else {
-                throw AppModelError.message(String(localized: "The anime catalog identity or source episodes changed. Choose the match again."))
+                throw AppModelError.message(String(localized: "The anime catalog identity or source episodes changed. Reopen the saved mapping or edit metadata manually."))
             }
             metadata[source.id] = mapped
             originalProviderMetadata[source.id] = original
@@ -829,6 +932,10 @@ final class LibraryModel {
                 included: included, roots: leases.urls, preset: policy.preset, allowFilenameHints: true)
             try Task.checkCancellation()
             guard self.generation == requestGeneration else { return }
+            let occupants = try await self.checkedOccupants(context, rootID: rootID, root: leases.urls[rootID],
+                identity: identity, files: files, included: included)
+            try Task.checkCancellation()
+            guard self.generation == requestGeneration else { return }
             if let refreshed = context.refreshedConfiguration {
                 self.destinationConfiguration = refreshed
                 self.rebuildRows()
@@ -836,7 +943,7 @@ final class LibraryModel {
             self.namePreview = NamePreviewModel(folderName: name, files: files, selections: metadata,
                 includedIDs: included, currentPolicy: policy, currentProfileName: profileName,
                 rootIdentity: identity, destinations: context.destinations, additionalRoots: context.additionalRoots,
-                destinationOccupants: context.occupants, plannedDirectories: context.plannedDirectories, rootURLs: leases.urls)
+                destinationOccupants: occupants, plannedDirectories: context.plannedDirectories, rootURLs: leases.urls)
         }
     }
 
@@ -929,12 +1036,16 @@ final class LibraryModel {
                 included: included, roots: leases.urls, preset: policy.preset, allowFilenameHints: false)
             try Task.checkCancellation()
             guard self.generation == jobGeneration else { return }
+            let occupants = try await self.checkedOccupants(context, rootID: rootID, root: leases.urls[rootID],
+                identity: identity, files: files, included: included)
+            try Task.checkCancellation()
+            guard self.generation == jobGeneration else { return }
             let rootDirectoryNames = leases.urls.mapValues(\.lastPathComponent)
             let plan = try await self.worker.runCancellable { flag in
                 try RenamePlanner.plan(rootID: rootID, rootIdentity: identity, generation: jobGeneration, files: files,
                     selections: metadata, selectedIDs: included, policy: policy,
                     destinations: context.destinations, additionalRoots: context.additionalRoots,
-                    destinationOccupants: context.occupants, plannedDirectories: context.plannedDirectories,
+                    destinationOccupants: occupants, plannedDirectories: context.plannedDirectories,
                     rootDirectoryNames: rootDirectoryNames) {
                         if flag.isCancelled { throw CancellationError() }
                     }
@@ -951,6 +1062,18 @@ final class LibraryModel {
             if let refreshed = context.refreshedConfiguration { self.destinationConfiguration = refreshed }
             self.installPreview(review)
         }
+    }
+
+    /// Use the same conservative collision rules for both comparisons.
+    /// The review still runs its own preflight against the finished plan.
+    private func checkedOccupants(_ context: DestinationContext, rootID: UUID, root: URL?,
+                                  identity: FileIdentity?, files: [FileSnapshot],
+                                  included: Set<UUID>) async throws -> [DestinationOccupant] {
+        guard let root, let identity else { throw FolderAccessError.missingGrant }
+        // Volumes without stable identity still support a scan-only comparison.
+        guard !identity.volumeUUID.isEmpty else { return context.occupants }
+        return try await coordinator.previewOccupants(root: root, rootID: rootID, expectedRoot: identity,
+            files: files, includedIDs: included, destinationOccupants: context.occupants, cancellation: cancellation)
     }
 
     private struct DestinationContext: Sendable {
@@ -1304,8 +1427,8 @@ final class LibraryModel {
         presentationTask?.cancel()
         filterTask?.cancel()
         presentationDirty = false
-        rows = []
-        visibleRows = []
+        workspace = WorkspaceRows()
+        visible = WorkspaceRows()
         counts = [:]
         visibleIncludedCount = 0
         indexedFiles = [:]
@@ -1674,7 +1797,7 @@ final class LibraryModel {
                         }
                         counts[filter, default: 0] += 1
                     }
-                    return (updated, index, counts)
+                    return (WorkspaceRows(updated), index, counts)
                 }
                 guard !Task.isCancelled, presentationGeneration == revision, !presentationDirty else { return }
                 indexedFiles = index
@@ -1683,7 +1806,7 @@ final class LibraryModel {
                 if settings.showCatalogPosters && fileRevision == fileGeneration {
                     artwork.activatePendingReviews(files: index, metadata: metadata, activeCatalog: settings.providerID)
                 }
-                rows = updated
+                workspace = updated
                 counts = updatedCounts
                 updateVisibleRows()
             } catch { errorMessage = error.localizedDescription }
@@ -1727,10 +1850,10 @@ final class LibraryModel {
                     }
                     guard !cancellation.isCancelled else { throw CancellationError() }
                     let sorted = matches.sorted(using: sort)
-                    return (sorted, sorted.reduce(0) { $0 + ($1.included ? 1 : 0) })
+                    return (WorkspaceRows(sorted), sorted.reduce(0) { $0 + ($1.included ? 1 : 0) })
                 }
                 guard !Task.isCancelled, filterGeneration == revision else { return }
-                visibleRows = result
+                visible = result
                 visibleIncludedCount = includedCount
             } catch is CancellationError {
                 // Replaced search/facet work never publishes or raises an alert.

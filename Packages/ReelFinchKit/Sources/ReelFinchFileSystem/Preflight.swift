@@ -30,9 +30,7 @@ enum Preflight {
         var companionParents: [String: RenameDestination] = [:]
         if !allowStaging {
             for entry in changed where entry.source.kind == .sidecar || entry.source.kind == .video {
-                if entry.source.kind == .video {
-                    companionParents[parentKey(entry.source)] = sourceDirectory(entry.source)
-                }
+                companionParents[parentKey(entry.source)] = sourceDirectory(entry.source)
                 if let identity = entry.destinationParentIdentity {
                     companionParents[directoryKey(identity)] = destinationDirectory(entry)
                 }

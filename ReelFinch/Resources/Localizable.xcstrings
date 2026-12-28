@@ -423,6 +423,16 @@
         }
       }
     },
+    "After a TMDb or TheTVDB search, ReelFinch can load posters from that catalog’s image service. It sends no media, file paths or API keys to that service. Posters stay in memory for this session. Choose Local Poster works offline.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After a TMDb or TheTVDB search, ReelFinch can load posters from that catalog’s image service. It sends no media, file paths or API keys to that service. Posters stay in memory for this session. Choose Local Poster works offline."
+          }
+        }
+      }
+    },
     "After you search, ReelFinch can load artwork from the selected catalog’s image service. It sends no media, file paths or API keys to that service. Posters stay in memory for this session.": {
       "localizations": {
         "en": {
@@ -1113,6 +1123,16 @@
         }
       }
     },
+    "Catalog used for new movie and TV searches": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Catalog used for new movie and TV searches"
+          }
+        }
+      }
+    },
     "Catalogs": {
       "localizations": {
         "en": {
@@ -1269,6 +1289,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Checked files enter the review. Selecting a row only shows its details."
+          }
+        }
+      }
+    },
+    "Checking Keychain for %@…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking Keychain for %@…"
+          }
+        }
+      }
+    },
+    "Checking Keychain…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking Keychain…"
           }
         }
       }
@@ -1699,6 +1739,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Choose another folder, or turn on Include Subfolders and rescan to find media inside existing series and album folders."
+          }
+        }
+      }
+    },
+    "Choose another video catalog in Provider Settings or edit metadata offline.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose another video catalog in Provider Settings or edit metadata offline."
           }
         }
       }
@@ -2303,6 +2353,16 @@
         }
       }
     },
+    "Couldn’t check this credential. Unlock your login keychain and try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t check this credential. Unlock your login keychain and try again."
+          }
+        }
+      }
+    },
     "Credential saved in Keychain": {
       "localizations": {
         "en": {
@@ -2329,6 +2389,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Current Choice Outside Search"
+          }
+        }
+      }
+    },
+    "Current File": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current File"
           }
         }
       }
@@ -2693,12 +2763,32 @@
         }
       }
     },
+    "Edit metadata offline and keep your current video catalog.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit metadata offline and keep your current video catalog."
+          }
+        }
+      }
+    },
     "Edit shared fields for selected files of one media type, or included files when nothing is selected": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Edit shared fields for selected files of one media type, or included files when nothing is selected"
+          }
+        }
+      }
+    },
+    "Edit the current file offline without searching or changing the selected catalog.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit the current file offline without searching or changing the selected catalog."
           }
         }
       }
@@ -4093,6 +4183,16 @@
         }
       }
     },
+    "Jikan (MyAnimeList) — Retired": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jikan (MyAnimeList) — Retired"
+          }
+        }
+      }
+    },
     "Jikan API": {
       "localizations": {
         "en": {
@@ -4143,6 +4243,16 @@
         }
       }
     },
+    "Jikan could not complete this request. You can enter metadata manually.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jikan could not complete this request. You can enter metadata manually."
+          }
+        }
+      }
+    },
     "Jikan denied this request. Jikan does not require a user account or API key. You can enter metadata manually.": {
       "localizations": {
         "en": {
@@ -4169,6 +4279,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Jikan needs no account setup."
+          }
+        }
+      }
+    },
+    "Jikan search retired": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Jikan search retired"
           }
         }
       }
@@ -4229,6 +4349,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Keep preserves each file’s value. Set applies one value to every file in this batch. Clear removes the value."
+          }
+        }
+      }
+    },
+    "Keychain couldn’t check the saved credential for %@. Retry in Settings → Providers or enter metadata manually.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keychain couldn’t check the saved credential for %@. Retry in Settings → Providers or enter metadata manually."
           }
         }
       }
@@ -5163,6 +5293,16 @@
         }
       }
     },
+    "MyAnimeList can list seasons, parts and specials as separate entries. Verify each saved mapping before naming episodes for Plex or Jellyfin.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MyAnimeList can list seasons, parts and specials as separate entries. Verify each saved mapping before naming episodes for Plex or Jellyfin."
+          }
+        }
+      }
+    },
     "MyAnimeList entry numbering": {
       "localizations": {
         "en": {
@@ -5349,6 +5489,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Needs Metadata"
+          }
+        }
+      }
+    },
+    "Needs Review": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs Review"
           }
         }
       }
@@ -5609,6 +5759,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "No renames yet"
+          }
+        }
+      }
+    },
+    "No search is sent to another catalog.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No search is sent to another catalog."
           }
         }
       }
@@ -6383,6 +6543,16 @@
         }
       }
     },
+    "Previous and Next leave metadata unchanged.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous and Next leave metadata unchanged."
+          }
+        }
+      }
+    },
     "Privacy": {
       "localizations": {
         "en": {
@@ -6789,6 +6959,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "ReelFinch renames files within their current folders. Embedded tags, artwork, lyrics, and media contents stay unchanged."
+          }
+        }
+      }
+    },
+    "ReelFinch retired Jikan search after its announced 1 October 2026 cutoff. Reviewed matches keep their MyAnimeList IDs and numbering. Use Edit Metadata or choose another video catalog.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ReelFinch retired Jikan search after its announced 1 October 2026 cutoff. Reviewed matches keep their MyAnimeList IDs and numbering. Use Edit Metadata or choose another video catalog."
           }
         }
       }
@@ -7399,6 +7579,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Retrieved"
+          }
+        }
+      }
+    },
+    "Retry Keychain": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry Keychain"
           }
         }
       }
@@ -8159,6 +8349,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Search the chosen catalogs for selected files"
+          }
+        }
+      }
+    },
+    "Search the selected catalog or use Edit Metadata… to name this file offline.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search the selected catalog or use Edit Metadata… to name this file offline."
           }
         }
       }
@@ -9563,12 +9763,32 @@
         }
       }
     },
+    "The Jikan request timed out. You can enter metadata manually.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Jikan request timed out. You can enter metadata manually."
+          }
+        }
+      }
+    },
     "The anime catalog identity or source episodes changed. Choose the match again.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "The anime catalog identity or source episodes changed. Choose the match again."
+          }
+        }
+      }
+    },
+    "The anime catalog identity or source episodes changed. Reopen the saved mapping or edit metadata manually.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The anime catalog identity or source episodes changed. Reopen the saved mapping or edit metadata manually."
           }
         }
       }
@@ -9639,6 +9859,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The file, metadata or settings changed. Cancel and choose the anime match again."
+          }
+        }
+      }
+    },
+    "The file, metadata or settings changed. Close this window and reopen the saved mapping or edit metadata manually.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file, metadata or settings changed. Close this window and reopen the saved mapping or edit metadata manually."
           }
         }
       }
@@ -9863,6 +10093,16 @@
         }
       }
     },
+    "This file was saved. The other file changed or is no longer available. Reopen Edit Metadata to refresh the queue.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This file was saved. The other file changed or is no longer available. Reopen Edit Metadata to refresh the queue."
+          }
+        }
+      }
+    },
     "This file’s position on its disc. No sequence is assigned.": {
       "localizations": {
         "en": {
@@ -9949,6 +10189,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "This setting applies when you choose or rescan a folder. Hidden files, packages, symbolic links, and unavailable cloud files are skipped."
+          }
+        }
+      }
+    },
+    "This volume could not be verified. Preview uses the scan only and may miss conflicts.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This volume could not be verified. Preview uses the scan only and may miss conflicts."
           }
         }
       }
@@ -10143,6 +10393,16 @@
         }
       }
     },
+    "Try another movie or series title, or use Edit Metadata… to work offline.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try another movie or series title, or use Edit Metadata… to work offline."
+          }
+        }
+      }
+    },
     "Try another title, or close this sheet and use Edit Metadata to name the file manually.": {
       "localizations": {
         "en": {
@@ -10159,6 +10419,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Try another track title, artist, album or year in the search fields above. Leave optional fields blank to broaden the search. Close this sheet and choose Edit Metadata… to continue offline."
+          }
+        }
+      }
+    },
+    "Try another track title, artist, album or year. Leave optional fields blank to broaden the search.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try another track title, artist, album or year. Leave optional fields blank to broaden the search."
           }
         }
       }
@@ -10719,6 +10989,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Your previous reviewed target title, year, season and episode numbers are loaded for editing. The catalog evidence above is unchanged. Check every target again and renew the review below."
+          }
+        }
+      }
+    },
+    "Your reviewed metadata is preserved. Search again or use Edit Metadata… offline.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your reviewed metadata is preserved. Search again or use Edit Metadata… offline."
           }
         }
       }
