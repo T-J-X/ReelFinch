@@ -14,7 +14,7 @@
   </p>
 </div>
 
-> **Private source preview · 0.1.14 (15)**<br>
+> **Source preview · 0.1.14 (15)**<br>
 > Swift 6 and SwiftUI for macOS 15.7 or later. This revision has no qualified Mac installer. [Review status](docs/IMPLEMENTATION_STATUS.md)
 
 ## One episode, two files
