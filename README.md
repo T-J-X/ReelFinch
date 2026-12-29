@@ -1,43 +1,69 @@
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Navy-Dark.png">
-    <img src="assets/brand/variants/Navy-Light.png" width="124" height="124" alt="ReelFinch’s folded film swift">
+    <img src="assets/brand/variants/Navy-Light.png" width="132" height="132" alt="ReelFinch’s folded film swift">
   </picture>
   <h1>ReelFinch</h1>
   <p><strong>Give every file its proper name.</strong></p>
-  <p>Rename movies, TV episodes and music on your Mac.<br>See every new name, subtitle and folder before you apply a change.</p>
+  <p>Rename films, TV shows and music.<br>Check each path before you apply.</p>
   <p>
-    <a href="docs/QUICK_START.md">Quick start</a> ·
+    <a href="#one-episode-two-files">Example</a> ·
     <a href="#matches-and-posters">Posters</a> ·
-    <a href="#build-on-a-mac">Build</a> ·
-    <a href="docs/CLOUD_HANDOFF.md">Verification</a>
+    <a href="#history-and-undo">Undo</a> ·
+    <a href="#build-on-a-mac">Build</a>
   </p>
 </div>
 
 > **Source preview · 0.1.14 (15)**<br>
-> Swift 6 and SwiftUI for macOS 15.7 or later. This revision has no qualified Mac installer. [Review status](docs/IMPLEMENTATION_STATUS.md)
-
-## One episode, two files
-
-Drop `Paper.Cranes.S02E03.mp4` into ReelFinch and grant access to its folder. ReelFinch finds `Paper.Cranes.S02E03.en.forced.SRT` beside it. In **Edit Metadata…**, confirm the series **Paper Cranes** (2022) and the episode title **New Wings**.
-
-Choose a Plex or Jellyfin profile. In Destination, select the library root and **Organize Library Folders**. ReelFinch can reuse the existing `TV/Paper Cranes (2022)/Season 2` folder and preview both names together.
-
-**Video**<br>
-`Paper Cranes (2022) - S02E03 - New Wings.mp4`
-
-**Subtitle**<br>
-`Paper Cranes (2022) - S02E03 - New Wings.en.forced.SRT`
-
-Open **Review Changes…** and check both destination paths. If these are the only two files changing folders and names, **Rename and Move 2 Files** applies the reviewed plan.
-
-If another video could own that subtitle, ReelFinch blocks the change. Follow the subtitle issue back to the video, correct its name or destination and review again. The [offline workflow test](Packages/ReelFinchKit/Tests/ReelFinchDomainTests/ImportOrganizationWorkflowTests.swift) covers both outcomes.
+> Swift 6 · SwiftUI · macOS 15.7+<br>
+> No qualified Mac installer. [Status](docs/IMPLEMENTATION_STATUS.md)
 
 <picture>
   <source media="(max-width: 820px)" srcset="docs/assets/workflow-narrow.svg">
   <img src="docs/assets/workflow-wide.svg" width="100%" alt="Select files, confirm their identities, review both paths and apply the reviewed changes. History supports a checked Undo.">
 </picture>
-<p align="center"><sub>Illustrated workflow · <a href="docs/ORGANIZATION.md">How ReelFinch chooses folders</a></sub></p>
+<p align="center"><sub>Illustrated workflow · <a href="docs/ORGANIZATION.md">Folder rules</a></sub></p>
+
+## One episode, two files
+
+Name the episode once. Its matching subtitle follows. This [offline example](Packages/ReelFinchKit/Tests/ReelFinchDomainTests/ImportOrganizationWorkflowTests.swift)
+works with both Plex and Jellyfin naming.
+
+**Original names**
+
+`Paper.Cranes.S02E03.mp4`<br>
+`Paper.Cranes.S02E03.en.forced.SRT`
+
+**Proposed names**
+
+`Paper Cranes (2022) - S02E03 - New Wings.mp4`<br>
+`Paper Cranes (2022) - S02E03 - New Wings.en.forced.SRT`
+
+Both files go to `TV/Paper Cranes (2022)/Season 2`. The subtitle keeps its
+language, forced flag and uppercase extension. If another video could own it,
+ReelFinch blocks the change and points you back to the video.
+
+<details>
+<summary><strong>Walk through the example without a catalog search</strong></summary>
+
+1. Drop the episode into ReelFinch and grant access to its folder so it can find the subtitle.
+2. In **Edit Metadata…**, confirm *Paper Cranes* (2022) and the episode title *New Wings*.
+3. Choose Plex or Jellyfin. In **Destination**, select the library root and **Organize Library Folders**. The example reuses the existing season folder.
+4. Open **Review Changes…** and check both complete paths. If only these two files change names and folders, the action reads **Rename and Move 2 Files**.
+
+Use disposable copies for testing. You can stop at the preview without changing either file. [Quick start](docs/QUICK_START.md)
+
+</details>
+
+## History and Undo
+
+**Preview Names…** leaves files alone. **Review Changes…** freezes the exact
+paths, companions and proposed folders for your approval. After applying a plan,
+open **History** to see what finished, including any partial result.
+
+**Review Undo…** checks whether the files can return to their original paths.
+A changed file or an occupied path can block the return. Folders created during
+the move stay in place. [How recovery works](docs/RENAME_ENGINE.md#journaling-recovery-and-undo)
 
 ## Matches and posters
 
@@ -73,9 +99,10 @@ Importing files starts no search. Explicit searches send the needed text or ID a
 <details>
 <summary><strong>What changes on disk</strong></summary>
 
-**Preview Names…** is read-only. **Review Changes…** freezes the exact files, companions, paths and proposed folders. Rename in place or organize into reviewed destinations on the same writable local APFS volume. Cross-volume transfers and NAS writes are outside this workflow.
-
-Apply rechecks file identities and collisions, uses exclusive writes and records progress locally. A batch can finish partially. History supports recovery and a fresh, validated Undo. Later file changes can block Undo, and created folders remain. Keep a backup.
+Rename in place or organize files on the same writable local APFS volume.
+Cross-volume transfers and NAS writes are outside this workflow.
+Apply rechecks file identities and collisions, uses exclusive writes and
+records progress locally. Keep a backup.
 
 [Rename engine](docs/RENAME_ENGINE.md) · [Destination rules](docs/ORGANIZATION.md)
 
@@ -94,7 +121,18 @@ The script targets `.build/Xcode/Build/Products/Release/ReelFinch.app` with loca
 
 ### What has been checked
 
-**450 portable tests** passed in Debug and Release on Linux. They cover filename parsing, offline catalog responses, poster consent, subtitle ownership, rename planning and in-memory recovery. A 10,000-file fixture pairs 5,000 videos with 5,000 subtitles.
+On Linux, **450 portable tests** passed in both Debug and Release. The [recorded runs](docs/IMPLEMENTATION_STATUS.md) cover filename parsing, offline catalog responses, poster consent, subtitle ownership, rename planning and in-memory recovery. A 10,000-file fixture pairs 5,000 videos with 5,000 subtitles.
+
+<details>
+<summary><strong>What did the earlier Mac test show?</strong></summary>
+
+On [30 September 2026](docs/FINAL_NATIVE_ACCEPTANCE_RESULTS.md#actual-evidence),
+an earlier build renamed a synthetic movie and its subtitle together.
+The test checked the reviewed paths, file contents and metadata in History,
+then verified that Undo restored the original names. That result belongs to
+the tested build. The current source still needs Mac acceptance.
+
+</details>
 
 <details>
 <summary><strong>Run the portable checks</strong></summary>
@@ -110,20 +148,23 @@ Use Swift 6, Python 3, `plutil`, `pkg-config` and OpenSSL development headers. T
 
 </details>
 
-**Next on Apple silicon**
+**Next on Apple silicon** · [Mac checklist](docs/CLOUD_HANDOFF.md)
 
 Build the app and UI tests, inspect the poster picker with keyboard navigation and VoiceOver, then verify Keychain and APFS recovery on disposable volumes. Live catalog terms and artwork attribution, minimum-OS and Intel compatibility, upgrades, signing and distribution each need separate qualification.
 
 ---
 
 <div align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Midnight-Dark.png"><img src="assets/brand/variants/Midnight-Light.png" width="34" height="34" alt="Midnight"></picture>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Copper-Dark.png"><img src="assets/brand/variants/Copper-Light.png" width="34" height="34" alt="Copper"></picture>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Forest-Dark.png"><img src="assets/brand/variants/Forest-Light.png" width="34" height="34" alt="Forest"></picture>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Plum-Dark.png"><img src="assets/brand/variants/Plum-Light.png" width="34" height="34" alt="Plum"></picture>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Graphite-Dark.png"><img src="assets/brand/variants/Graphite-Light.png" width="34" height="34" alt="Graphite"></picture>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Classic-Dark.png"><img src="assets/brand/variants/Classic-Light.png" width="34" height="34" alt="Classic"></picture>
-  <p><sub>Dock palettes from <a href="docs/BRAND.md">Settings → Appearance</a> · <a href="assets/brand/v4/ReelFinch-Default-1024.png">Original icon</a></sub></p>
+  <p><strong>Seven Dock palettes</strong></p>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Navy-Dark.png"><img src="assets/brand/variants/Navy-Light.png" width="11%" alt="Navy"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Midnight-Dark.png"><img src="assets/brand/variants/Midnight-Light.png" width="11%" alt="Midnight"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Copper-Dark.png"><img src="assets/brand/variants/Copper-Light.png" width="11%" alt="Copper"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Forest-Dark.png"><img src="assets/brand/variants/Forest-Light.png" width="11%" alt="Forest"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Plum-Dark.png"><img src="assets/brand/variants/Plum-Light.png" width="11%" alt="Plum"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Graphite-Dark.png"><img src="assets/brand/variants/Graphite-Light.png" width="11%" alt="Graphite"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/variants/Classic-Dark.png"><img src="assets/brand/variants/Classic-Light.png" width="11%" alt="Classic"></picture>
+  <p><sub>Navy · Midnight · Copper · Forest · Plum&nbsp;·&nbsp;Graphite&nbsp;·&nbsp;Classic</sub></p>
+  <p><sub><a href="docs/BRAND.md#dock-options-and-menu-bar-mark">Settings → Appearance</a> changes the running app’s Dock icon.<br>Finder keeps the <a href="assets/brand/v4/ReelFinch-Default-1024.png">bundled icon</a>.</sub></p>
   <p>
     <a href="ReelFinch/">Mac app</a> ·
     <a href="Packages/ReelFinchKit/">ReelFinchKit</a> ·
