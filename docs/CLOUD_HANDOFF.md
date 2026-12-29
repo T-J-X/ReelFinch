@@ -2,7 +2,9 @@
 
 ## Current signed source · 28 December 2026
 
-Private `main` is signed at `da87760e0093b78408cf4a0e01eaac145d0965ba` (tree `ac3d6dcd5498731051574a5f25c831790d6a330b`). [PR #4](https://github.com/T-J-X/ReelFinch/pull/4) is merged; the owner-signed product checkpoint `f3d004a4aa8ce22895d0153b17662125a741b211` remains its parent. It includes the 450-test portable evidence and the later Jikan provenance clarification. The private `source-preview-20261228` release is a source-only draft at this signed revision, with no installer assets or native qualification. Check the actual signed head and release state before continuing.
+Use the latest verified owner-signed `main` for Mac acceptance. [PR #4](https://github.com/T-J-X/ReelFinch/pull/4) merged product commit `f3d004a4aa8ce22895d0153b17662125a741b211` (tree `e773c7a11d086b8949844a8884409b820ea91f44`) and the Jikan provenance clarification. The product sources covered by the [450 portable tests](IMPLEMENTATION_STATUS.md) were unchanged at `edd7087c0f6c35bee39065fd3d3914f6fa4ecb44`. Check for later product changes before relying on those results.
+
+At the 28 December review, `source-preview-20261228` was a draft with no installer assets. Check the current repository visibility and release target on GitHub. Native qualification remains open.
 
 Use the [work board](POLISH_WORK_BOARD.md) and [required Mac acceptance](#required-mac-acceptance) as the current queue. Keep older review targets and the earlier signed-parent directions below as historical provenance, not instructions to reapply old patches.
 
@@ -95,7 +97,8 @@ Record the commit, host, OS, Xcode and Swift versions. Confirm each scratch dire
 set -eu
 : "${apfsScratch:?Set apfsScratch to an existing disposable APFS directory}"
 test -d "$apfsScratch"
-git rev-parse HEAD
+git rev-parse HEAD 'HEAD^{tree}'
+git status --short --branch
 sw_vers
 xcodebuild -version
 swift --version
